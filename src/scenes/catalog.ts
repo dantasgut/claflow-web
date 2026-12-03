@@ -127,14 +127,16 @@ function glassStage(app: Application, ior: number, abbe: number, priority?: numb
     const sun = new clayflow.DirectionalLight({
         direction: [...sunFrom(40, 60), 0],
         intensity: 100000,
+        // O disco do sol visto da Terra (rad): o céu, o reflexo no vidro e a sombra leem o da luz.
+        angularRadius: 0.004675,
         castShadow: true,
         shadow: { size: [2048, 2048] },
     });
     app.world.insert(sun);
-    app.world.insert(new clayflow.Sky({ sun, sunDisk: false, night: [0, 0, 0] }));
+    app.world.insert(new clayflow.Sky({ sun, night: [0, 0, 0] }));
     // A luz do céu e a rebatida nas faces e sombras do raster (o traçado do vidro já as tem): cena aberta, as cascatas
-    // acompanham a câmera.
-    app.world.insert(new GlobalIllumination({ quality: 'medium', probeSpacing: 0.5 }));
+    // acompanham a câmera. A qualidade é a do perfil do renderizador.
+    app.world.insert(new GlobalIllumination({ probeSpacing: 0.5 }));
     // Ar livre ao sol (EV100 ≈ 14–15, a regra do "sunny 16"), contra o −10 do cômodo com janela.
     app.defaults.renderer.output.data.exposure = -14;
     app.world.insert(
@@ -207,86 +209,12 @@ function rippledWater(app: Application, size: Vec3, center: Vec3): void {
 }
 
 /**
- * O fotômetro de luz incidente (C = 250, padrão de ponto médio de 18 %) pela elevação do sol: a exposição (EV,
- * multiplicador 2^EV) que levaria a iluminância horizontal no chão (o sol pela transmitância e o céu pela integral da
- * radiância, na atmosfera de referência f64 do motor, `scene/reference/atmosphere.ts`; 100 000 lx no topo) ao ponto médio,
- * `0,526 − EV100`. Ao meio dia, −14,47 (a regra do "sunny 16", EV100 15). A câmera segue só uma fração dele
- * (`METER_FOLLOW`).
+ * A exposição das cenas das nuvens (spec 042): automática — o motor mede a luminância média do quadro e leva ao cinza
+ * médio. O teto (EV) é o de uma câmera que não abre mais que isso: com o sol perto do horizonte e abaixo dele a imagem
+ * escurece, como no olho e na câmera, em vez de o crepúsculo sair com o brilho do meio dia. O piso é o do meio dia
+ * olhando para o sol.
  */
-const METER: readonly (readonly [number, number])[] = [
-    [-4, -3.69],
-    [-3, -5.05],
-    [-2, -6.18],
-    [-1, -7.1],
-    [0, -7.81],
-    [1, -8.5],
-    [2, -9.12],
-    [4, -10.1],
-    [6, -10.81],
-    [8, -11.33],
-    [12, -12.07],
-    [20, -12.95],
-    [30, -13.59],
-    [40, -13.99],
-    [60, -14.47],
-    [90, -14.7],
-];
-
-/**
- * Derivadas de Fritsch–Carlson nos nós da tabela (a curva por Hermite cúbica é monótona e de derivada contínua: a
- * interpolação linear tinha um bico em cada nó).
- */
-const METER_SLOPES: readonly number[] = (() => {
-    const n = METER.length;
-    const h = METER.slice(1).map(([e], k) => e - METER[k]![0]);
-    const d = METER.slice(1).map(([, x], k) => (x - METER[k]![1]) / h[k]!);
-    const m = METER.map((_, k) => {
-        if (k === 0) return d[0]!;
-        if (k === n - 1) return d[n - 2]!;
-        const a = d[k - 1]!;
-        const b = d[k]!;
-        if (a * b <= 0) return 0;
-        const w1 = 2 * h[k]! + h[k - 1]!;
-        const w2 = h[k]! + 2 * h[k - 1]!;
-        return (w1 + w2) / (w1 / a + w2 / b);
-    });
-    return m;
-})();
-
-/** O fotômetro (EV) e a derivada dele (EV/°) na elevação `e` (−4° a 90°). */
-function meterAt(e: number): readonly [number, number] {
-    let k = 0;
-    while (k < METER.length - 2 && METER[k + 1]![0] < e) k++;
-    const [e0, x0] = METER[k]!;
-    const [e1, x1] = METER[k + 1]!;
-    const h = e1 - e0;
-    const t = (e - e0) / h;
-    const m0 = METER_SLOPES[k]! * h;
-    const m1 = METER_SLOPES[k + 1]! * h;
-    const t2 = t * t;
-    const t3 = t2 * t;
-    const value =
-        (2 * t3 - 3 * t2 + 1) * x0 + (t3 - 2 * t2 + t) * m0 + (-2 * t3 + 3 * t2) * x1 + (t3 - t2) * m1;
-    const slope =
-        ((6 * t2 - 6 * t) * x0 + (3 * t2 - 4 * t + 1) * m0 + (-6 * t2 + 6 * t) * x1 + (3 * t2 - 2 * t) * m1) / h;
-    return [value, slope];
-}
-
-/**
- * A fração da mudança do fotômetro que a câmera acompanha (spec 041): a metade, em todas as elevações — a regra do
- * "sunny 16" seguida em parte, como no lapso de tempo do dia para a noite (a exposição corrigida aos poucos, sem anular a
- * queda da luz). Do meio dia ao sol a 20°, a imagem escurece 0,9 EV; a 5°, 2,1 EV; no horizonte, 3,4 EV; a −4°, 5,5 EV —
- * o crepúsculo escurece como no olho e na câmera; o fotômetro inteiro levava o chão ao mesmo brilho até 11° e escondia a
- * queda.
- */
-const METER_FOLLOW = 0.5;
-
-/** A exposição (EV, multiplicador 2^EV) com o sol a `elevation` graus: a do meio dia mais a fração da mudança do fotômetro. */
-function meterExposure(elevation: number): number {
-    const e = Math.min(90, Math.max(-4, elevation));
-    const noon = meterAt(90)[0];
-    return noon + METER_FOLLOW * (meterAt(e)[0] - noon);
-}
+const CLOUD_EXPOSURE_RANGE: [number, number] = [-16, -11.5];
 
 /**
  * Extinção das nuvens das cenas (1/m na densidade 1): a de um cúmulo com ~0,4 g/m³ de água líquida e gotículas de 20 µm
@@ -322,6 +250,8 @@ function cloudSky(
     const sun = new clayflow.DirectionalLight({
         direction: direction(elevation),
         intensity: 100_000,
+        // O disco do sol visto da Terra (rad): o céu e o disco no fundo leem o da luz.
+        angularRadius: 0.004675,
         castShadow: true,
     });
     app.world.insert(sun);
@@ -331,7 +261,8 @@ function cloudSky(
     app.world.insert(
         new clayflow.Camera({ fov: Math.PI / 3, aspect: W / H, aspectMode: 'fixed', near: 0.5, far: 200_000 }).add(view),
     );
-    app.defaults.renderer.output.data.exposure = meterExposure(elevation);
+    app.defaults.renderer.output.data.range = CLOUD_EXPOSURE_RANGE;
+    app.defaults.renderer.output.data.auto = true;
     // A curva de tom que guarda a matiz e a saturação até perto do branco (Khronos PBR Neutral, spec 041): o AgX leva os
     // realces saturados ao branco — o horizonte do lado do sol a 1° (2100 K na referência f64 da atmosfera, x 0,50 y 0,40)
     // saía a ~4200 K na tela, e as nuvens douradas do sol baixo, quase brancas.
@@ -347,7 +278,6 @@ function cloudSky(
         },
         setSun: (el) => {
             sun.data.direction = direction(el);
-            app.defaults.renderer.output.data.exposure = meterExposure(el);
         },
     };
 }
@@ -572,7 +502,7 @@ export const SHOTS: Record<string, Shot> = {
         warmup: 600,
         build(app) {
             // O sol descendo de 12° a 1° atrás das nuvens (spec 041), a câmera olhando para ele (o azimute do sol é
-            // (0,8; 0,6): de costas para o sol, o céu baixo não fica laranja); a exposição pelo fotômetro.
+            // (0,8; 0,6): de costas para o sol, o céu baixo não fica laranja); a exposição automática.
             cloudTerrain(app);
             const { setSun } = cloudSky(
                 app,
@@ -591,7 +521,7 @@ export const SHOTS: Record<string, Shot> = {
         build(app) {
             // Do meio dia até abaixo do horizonte (spec 041): o sol desce de 60° a −4° no azimute (0,8; 0,6), a câmera no
             // chão olhando para o lado dele, um pouco acima do horizonte (o céu passa do azul ao laranja e ao vermelho, as
-            // nuvens recebem a luz alaranjada e ficam contra o céu); a exposição pelo fotômetro.
+            // nuvens recebem a luz alaranjada e ficam contra o céu); a exposição automática.
             cloudTerrain(app);
             // A névoa seca do fim da tarde perto do chão (spec 041, R21: 0,15/km, 600 m — ~20 km de visibilidade, o ar
             // úmido da foto do pôr do sol): o ar onde os feixes aparecem.
@@ -642,6 +572,8 @@ export const SHOTS: Record<string, Shot> = {
             // visibilidade, como na foto do céu azul com névoa) — os feixes de luz
             // e de sombra saem dos vãos das nuvens no ar entre elas e a câmera (a atmosfera nos froxels, com a sombra das
             // nuvens e do terreno).
+            // A compensação da exposição automática (EV): a câmera olha contra o sol e o quadro é quase todo céu claro: a medida sozinha deixa as nuvens cinzentas.
+            app.defaults.renderer.output.data.compensation = 1.0;
             cloudTerrain(app);
             const { move } = cloudSky(
                 app,
@@ -789,6 +721,8 @@ export const SHOTS: Record<string, Shot> = {
                     eye[2] + 1000 * Math.cos(e) * Math.sin(a),
                 ];
             };
+            // A compensação da exposição automática (EV): o quadro é quase todo a base escura do convés: a medida sozinha abre demais e os feixes somem no claro.
+            app.defaults.renderer.output.data.compensation = -1.3;
             cloudTerrain(app);
             const { move } = cloudSky(
                 app,
@@ -816,6 +750,8 @@ export const SHOTS: Record<string, Shot> = {
         warmup: 600,
         build(app) {
             // O `solposto` mais devagar (spec 041): o sol desce de 20° a −4° em 60 s, linear (0,4°/s, ~100 × o real).
+            // A compensação da exposição automática (EV): a câmera olha para o lado do sol.
+            app.defaults.renderer.output.data.compensation = 0.6;
             cloudTerrain(app);
             const { setSun } = cloudSky(
                 app,
@@ -853,6 +789,8 @@ export const SHOTS: Record<string, Shot> = {
         warmup: 600,
         build(app) {
             // Do chão até acima da camada (spec 041): céu com nuvens, névoa densa dentro, mar de nuvens de cima.
+            // A compensação da exposição automática (EV): a tomada começa olhando o céu claro.
+            app.defaults.renderer.output.data.compensation = 0.85;
             cloudTerrain(app);
             const { move } = cloudSky(
                 app,
@@ -1015,17 +953,13 @@ export const SHOTS: Record<string, Shot> = {
                 height: H,
                 box: true,
                 camera,
+                sunIntensity: SUN_INTENSITY,
             });
-            for (const record of app.world.allRecords())
-                for (const r of record.resources)
-                    if (r instanceof clayflow.DirectionalLight) r.data.intensity = SUN_INTENSITY;
             // A imagem do mundo (panorâmica HDR, Poly Haven, CC0) para a água e o vidro refletirem; ela é o fundo.
             app.defaults.ambient.background = false;
             void loadHdr(`${import.meta.env.BASE_URL}env/quarry_cloudy_1k.hdr`).then((img) => {
                 app.world.insert(new clayflow.EnvironmentMap({ ...img, intensity: ENVIRONMENT_INTENSITY }));
             });
-            // O traçado da água e do vidro não sorteia o lobo (spec 039): o filtro do sinal só borraria o que se vê.
-            app.defaults.renderer.temporalFilter.enabled = false;
             return () => undefined;
         },
     },
@@ -1085,8 +1019,8 @@ export const SHOTS: Record<string, Shot> = {
                     slabs: [
                         { id: 1, min: [-2, -0.05, -2], max: [2, 0, 2], color: [0.8, 0.8, 0.8] },
                     ],
-                    // A cena é linear: o sol mais fraco que o da medida (100 lx) só para caber na exposição padrão.
-                    sun: { direction: [0, -1, 0], illuminance: CAUSTIC_SUN / 40 },
+                    // O sol da medida (100 lx); a exposição da cena é declarada abaixo.
+                    sun: { direction: [0, -1, 0], illuminance: CAUSTIC_SUN },
                     camera: {
                         position: [0, 0.75, 0.95],
                         target: [0, 0.05, 0],
@@ -1117,13 +1051,16 @@ export const SHOTS: Record<string, Shot> = {
             );
             app.world.insert(
                 new GlobalIllumination({
-                    quality: 'high',
                     bounces: 1,
                     probeSpacing: 0.16,
                     cascades: 1,
                     center: [0, 0.5, 0],
                 }),
             );
+            // O chão claro sob 100 lx no brilho de antes (o sol era dividido por 40 na cena), e o ambiente (o que o
+            // vidro reflete) na mesma escala do sol.
+            app.defaults.renderer.output.data.exposure = -Math.log2(40);
+            app.defaults.ambient.data.intensity *= 40;
             return (i) => {
                 const h = focal * (1 + 0.2 * Math.sin((2 * Math.PI * i) / 360));
                 place.data.position = [0, h, 0, 1];
@@ -1230,12 +1167,14 @@ export const SHOTS: Record<string, Shot> = {
             const sun = new clayflow.DirectionalLight({
                 direction: [...sunFrom(35, 40), 0],
                 intensity: 100000,
+                // O disco do sol visto da Terra (rad): o céu e o disco no fundo leem o da luz.
+                angularRadius: 0.004675,
                 castShadow: true,
                 shadow: { size: [4096, 4096] },
             });
             app.world.insert(sun);
             app.world.insert(new clayflow.Sky({ sun, sunDisk: true }));
-            app.world.insert(new GlobalIllumination({ quality: 'medium', probeSpacing: 0.4 }));
+            app.world.insert(new GlobalIllumination({ probeSpacing: 0.4 }));
             app.defaults.renderer.output.data.exposure = -14;
             const half = 3;
             app.world.insert(
@@ -1355,7 +1294,6 @@ fn material_fn(s: SurfaceSample, m: StandardMaterial, data: MaterialFnParams) ->
             buildGiScene(app, scene, W / H);
             app.world.insert(
                 new GlobalIllumination({
-                    quality: 'medium',
                     probeSpacing: scene.probeSpacing ?? 0.3,
                     center: scene.probeCenter,
                 }),
@@ -1370,7 +1308,6 @@ fn material_fn(s: SurfaceSample, m: StandardMaterial, data: MaterialFnParams) ->
             const built = buildGiScene(app, scene, W / H);
             app.world.insert(
                 new GlobalIllumination({
-                    quality: 'medium',
                     probeSpacing: scene.probeSpacing ?? 0.3,
                     center: scene.probeCenter,
                 }),
@@ -1391,7 +1328,6 @@ fn material_fn(s: SurfaceSample, m: StandardMaterial, data: MaterialFnParams) ->
             const built = buildGiScene(app, scene, W / H);
             app.world.insert(
                 new GlobalIllumination({
-                    quality: 'medium',
                     probeSpacing: scene.probeSpacing ?? 0.3,
                     center: scene.probeCenter,
                 }),
