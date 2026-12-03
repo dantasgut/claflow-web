@@ -498,12 +498,6 @@ interface Showcase {
          */
         readonly spark: number;
         readonly glare: number;
-        /**
-         * Sem o filtro do sinal traçado: ele suaviza o ruído da refração no tempo e no espaço e, com isso, borra as
-         * faíscas das facetas (pontos pequenos e muito fortes). Nas peças lapidadas e lisas o caminho é quase todo
-         * determinístico, e o antisserrilhado temporal basta.
-         */
-        readonly crisp?: boolean;
     };
     /** As peças lapidadas (o corte brilhante no lugar da esfera): o brilho de uma gema é das facetas. */
     readonly cut?: readonly MaterialName[];
@@ -545,7 +539,6 @@ function tentLights(app: Application, tent: Tent): void {
             }),
         );
     app.defaults.post.addEffect(new Bloom({ strength: tent.glare }));
-    if (tent.crisp === true) app.defaults.renderer.temporalFilter.enabled = false;
 }
 
 /** A família da vitrine a que o material pertence (a tenda de luz e a lapidação valem também na galeria dele). */
