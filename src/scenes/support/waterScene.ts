@@ -40,10 +40,9 @@ export interface WaterLook {
   /** Índice de refração (padrão 1,333). */
   readonly ior?: number;
   /**
-   * Número de Abbe da dispersão (padrão 0, sem dispersão; a água real é 55,7). Com a dispersão ligada o respingo ainda
-   * vira pontos coloridos: conferido de novo na spec 042 (T080, 2026-12-03), no quadro 70 da `agua` — 428 pixels
-   * saturados contra 1 sem dispersão; usar o mesmo sorteio nos três canais não mudou o resultado (423). Segue
-   * desligada até o defeito do motor ser resolvido (`specs/PENDENCIAS.md`).
+   * Número de Abbe da dispersão (padrão 55,7, o da água; 0 desliga). O respingo não vira mais pontos coloridos: o
+   * motor só separa as cores onde isso se resolve no pixel (spec 042, 2026-12-04 — no quadro 70 da `agua`, 4 pixels
+   * saturados de cor contra 313 antes).
    */
   readonly abbe?: number;
   /** Absorção por metro por canal (padrão a da água: 0,45; 0,09; 0,06). */
@@ -79,7 +78,7 @@ export function waterLook(look: WaterLook = {}): MaterialFunction {
     }),
     transmit: nodes.bsdf.transmission.with({
       ior,
-      abbe: look.abbe ?? 0,
+      abbe: look.abbe ?? 55.7,
       color: absorption.map((a) => Math.exp(-a)),
       depth: 1,
     }),
