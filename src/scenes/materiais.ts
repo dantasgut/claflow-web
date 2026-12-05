@@ -19,6 +19,7 @@ import {
     SetGraph,
     ParametricSurface,
     PlaneGeometry,
+    AreaLight,
     Bloom,
     RectLight,
     Sky,
@@ -391,8 +392,9 @@ function studio(
 
 function gi(app: Application, values: Record<string, unknown> = {}): void {
     app.world.insert(
+        // A qualidade (os raios, a fração por quadro) é a do perfil do renderizador; a cena só declara o volume das
+        // sondas e que a coleta na tela fica desligada.
         new GlobalIllumination({
-            quality: 'medium',
             probeSpacing: 0.5,
             center: [0, 0.6, 0],
             screenGather: false,
@@ -490,15 +492,12 @@ interface Showcase {
         readonly ambient: number;
         readonly floor: number;
         readonly sun: number;
-        /** A luminância das luzes pequenas dos realces e a fração da energia espalhada pela lente. */
+        /**
+         * A luminância que um painel de 22 cm teria no lugar de cada luz pequena dos realces (a intensidade luminosa
+         * dela é essa luminância vezes a área do painel) e a fração da energia espalhada pela lente.
+         */
         readonly spark: number;
         readonly glare: number;
-        /**
-         * Sem o filtro do sinal traçado: ele suaviza o ruído da refração no tempo e no espaço e, com isso, borra as
-         * faíscas das facetas (pontos pequenos e muito fortes). Nas peças lapidadas e lisas o caminho é quase todo
-         * determinístico, e o antisserrilhado temporal basta.
-         */
-        readonly crisp?: boolean;
     };
     /** As peças lapidadas (o corte brilhante no lugar da esfera): o brilho de uma gema é das facetas. */
     readonly cut?: readonly MaterialName[];
@@ -512,29 +511,34 @@ const TENT_SPARKS: readonly Vec3[] = [
     [-3.1, 3.1, -0.8],
 ];
 
+/** O raio das luzes pequenas dos realces (m): uma lâmpada de 10 cm. */
+const SPARK_RADIUS = 0.05;
+/** A área do painel de 22 cm que a luz pequena substitui: `Showcase.tent.spark` é a luminância dele. */
+const SPARK_PANEL_AREA = 0.22 * 0.22;
+
 /** A tenda de luz de uma família (ver `Showcase.tent`). */
 type Tent = NonNullable<Showcase['tent']>;
 
 /**
  * Monta a tenda de luz: a luz do ambiente, as luzes pequenas e muito fortes (o ponto de luz no metal polido, a faísca
- * na faceta) e o espalhamento da lente, que faz o clarão em volta do que é muito mais forte que o resto da imagem.
+ * na faceta) e o espalhamento da lente, que faz o clarão em volta do que é muito mais forte que o resto da imagem. As
+ * luzes pequenas são esferas de 5 cm de raio com sombra (spec 042): a mesma intensidade luminosa que o painel de 22 cm
+ * mandava para as peças (a luminância dele vezes a área, dividida pelo disco que a esfera mostra).
  */
 function tentLights(app: Application, tent: Tent): void {
     app.defaults.ambient.data.intensity = tent.ambient;
-    for (const at of TENT_SPARKS) {
-        const aim = unit3(sub3(GALLERY_PANEL_TARGET, at));
+    const luminance = (tent.spark * SPARK_PANEL_AREA) / (Math.PI * SPARK_RADIUS * SPARK_RADIUS);
+    for (const at of TENT_SPARKS)
         app.world.insert(
-            new RectLight({
+            new AreaLight({
+                shape: 'sphere',
+                radius: SPARK_RADIUS,
                 position: [...at, 1],
-                direction: [...aim, 0],
-                right: cross3(aim, [0, 1, 0]),
-                size: [0.22, 0.22],
-                intensity: tent.spark,
+                intensity: luminance,
+                castShadow: true,
             }),
         );
-    }
     app.defaults.post.addEffect(new Bloom({ strength: tent.glare }));
-    if (tent.crisp === true) app.defaults.renderer.temporalFilter.enabled = false;
 }
 
 /** A família da vitrine a que o material pertence (a tenda de luz e a lapidação valem também na galeria dele). */
@@ -1389,16 +1393,15 @@ function faceShot(
                 directional(app, [0.9, 0.3, 0.45], 2.6, true);
                 directional(app, [-0.5, 0.3, -0.8], 1.3, true);
             } else {
-                // As luzes de área não projetam sombra: sob elas o globo ocular, recuado sob a pálpebra e a
-                // sobrancelha, recebe a luz inteira e sai branco. Ficam fracas (o reflexo na córnea); quem ilumina
-                // são as direcionais, com sombra: a principal e um preenchimento do outro lado.
+                // Os painéis do estúdio ficam fracos (o reflexo deles na córnea); quem ilumina são as direcionais: a
+                // principal e um preenchimento do outro lado. Todas as luzes projetam sombra.
                 studio(
                     app,
                     0.12,
                     // A luz rebatida de perto, por raios das superfícies visíveis: as órbitas, sob o nariz e sob o
                     // lábio recebem menos céu porque o rosto o tapa — calculado, não pintado.
                     extra.bounce === true
-                        ? { quality: 'high', probeSpacing: 0.25, center: [0, 0.7, 0.2], screenGather: true }
+                        ? { probeSpacing: 0.25, center: [0, 0.7, 0.2], screenGather: true }
                         : {},
                 );
                 // O preenchimento com sombra (spec 013: cada luz com a sua).
@@ -1416,6 +1419,9 @@ function faceShot(
                         right: cross3(aim, [0, 1, 0]),
                         size: [0.7, 0.7],
                         intensity: 16,
+                        // A sombra da caixa (spec 042): o globo ocular, recuado sob a pálpebra e a sobrancelha, não
+                        // recebe a luz inteira dela.
+                        castShadow: true,
                     }),
                 );
             }
@@ -1683,7 +1689,10 @@ export const MATERIAL_SHOTS: Record<string, Shot> = {
         build(app) {
             const R = GALLERY_PLAIN_R;
             const move = galleryCamera(app);
-            const sun = directional(app, GALLERY_SUN, 1.2);
+            // O sol alto, com sombra (spec 042), é o do céu físico e preenche; a luz rasante é uma segunda fonte, com
+            // a sombra dela. (O sol do céu na luz rasante foi medido: sem o preenchimento do alto o quadro fica com
+            // 0,41 da luminância e o lado de sombra das peças sai preto.)
+            const sun = directional(app, GALLERY_SUN, 1.2, true);
             app.world.insert(new Sky({ sun: sun.light, sunDisk: false }));
             gi(app);
             const key = directional(app, RELIEF_KEY, 3.5, true);
@@ -1725,7 +1734,8 @@ export const MATERIAL_SHOTS: Record<string, Shot> = {
         warmup: WARMUP,
         build(app) {
             galleryCamera(app);
-            const sun = directional(app, GALLERY_SUN, 1.2);
+            // O sol alto, com sombra (spec 042), é o do céu físico e preenche; a luz principal é outra fonte.
+            const sun = directional(app, GALLERY_SUN, 1.2, true);
             app.world.insert(new Sky({ sun: sun.light, sunDisk: false }));
             const panel = GALLERY_PANELS[0]!;
             const aim = unit3(sub3(GALLERY_PANEL_TARGET, panel.at));
@@ -1736,6 +1746,7 @@ export const MATERIAL_SHOTS: Record<string, Shot> = {
                     right: cross3(aim, [0, 1, 0]),
                     size: panel.size,
                     intensity: 5,
+                    castShadow: true,
                 }),
             );
             gi(app);

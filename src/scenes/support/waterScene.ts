@@ -40,8 +40,9 @@ export interface WaterLook {
   /** Índice de refração (padrão 1,333). */
   readonly ior?: number;
   /**
-   * Número de Abbe da dispersão (padrão 0, sem dispersão — escolha do agente, 2026-10-29, aceita pelo usuário porque com 55,7 a água ficava descaracterizada; o exagero é do motor, não da física — a separação das cores na água é de frações de grau: no respingo as cores se
-   * separam abaixo do pixel e, traçadas com uma amostra por canal, viravam pontos coloridos; a água real é 55,7).
+   * Número de Abbe da dispersão (padrão 55,7, o da água; 0 desliga). O respingo não vira mais pontos coloridos: o
+   * motor só separa as cores onde isso se resolve no pixel (spec 042, 2026-12-04 — no quadro 70 da `agua`, 4 pixels
+   * saturados de cor contra 313 antes).
    */
   readonly abbe?: number;
   /** Absorção por metro por canal (padrão a da água: 0,45; 0,09; 0,06). */
@@ -77,7 +78,7 @@ export function waterLook(look: WaterLook = {}): MaterialFunction {
     }),
     transmit: nodes.bsdf.transmission.with({
       ior,
-      abbe: look.abbe ?? 0,
+      abbe: look.abbe ?? 55.7,
       color: absorption.map((a) => Math.exp(-a)),
       depth: 1,
     }),
@@ -131,6 +132,8 @@ export interface WaterSceneOptions {
   readonly floor?: "checker" | "sand";
   /** Direção da luz. */
   readonly light?: readonly [number, number, number];
+  /** A intensidade do sol (padrão 1,2, em unidades relativas; com `sky`, a parte dos 100 000 lux). */
+  readonly sunIntensity?: number;
   /** Posição e alvo da câmera. */
   readonly eye?: readonly [number, number, number];
   readonly target?: readonly [number, number, number];
@@ -205,7 +208,7 @@ export function waterScene(
   const sun = new DirectionalLight({
     direction: [...dir, 0],
     color: [1, 1, 1, 1],
-    intensity: SUN_INTENSITY * scale,
+    intensity: (options.sunIntensity ?? SUN_INTENSITY) * scale,
     castShadow: true,
     // O disco do sol (raio angular de 0,267°): o brilho dele na água e no vidro.
     angularRadius: 0.00466,
