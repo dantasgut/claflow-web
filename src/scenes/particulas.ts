@@ -222,11 +222,11 @@ fn emit_fn(i: u32, time: f32, seed: u32, data: EmitFnParams) -> EmittedParticle 
     return p;
 }`;
 
-/** A brasa esfria com a idade: de `data.kelvin` até 600 K. */
+/** A brasa esfria com a idade: de `data.kelvin` até 1500 K (ainda acesa). */
 const UPDATE_COOL = `
 fn particle_update_fn(p: ParticleView, data: UpdateFnParams) -> ParticleChange {
     var c = particle_keep(p);
-    c.attributes.temperature = 600.0 + (data.kelvin - 600.0) * exp(-p.age / 2.5);
+    c.attributes.temperature = 1500.0 + (data.kelvin - 1500.0) * exp(-p.age / 3.0);
     return c;
 }`;
 
@@ -495,7 +495,7 @@ export const PARTICLE_SHOTS: Record<string, Shot> = {
                         new PointSpriteMaterial({
                             radius: 0.012,
                             color: [1, 1, 1, 1],
-                            emission: 2,
+                            emission: 0.6,
                             emissionFrom: 1,
                         }),
                     )
