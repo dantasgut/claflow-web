@@ -6,7 +6,8 @@
 // com a luz global), dia (cômodo com janela, o sol andando), nevoa (o mesmo cômodo com névoa), pano (tecido XPBD), sprites
 // (partículas e os vértices de uma esfera como sprites), ondulacao (lâmina de água com ondulações e a esfera de vidro
 // meio mergulhada), as de pendência da 034 (pend*) e as das nuvens da 041 (nuvens, pordosol, solposto, raios, raios-vaos, raios-chao, solpostolento, solpostooposto, voo, sombrasnuvens,
-// tempestade). O tamanho vem da URL (`?w=`, `?h=`; padrão 1280 × 720).
+// tempestade). As cenas da física (specs 045 e 046) estão em `fisica.ts` e as das partículas (047) em `particulas.ts`.
+// O tamanho vem da URL (`?w=`, `?h=`; padrão 1280 × 720).
 import * as clayflow from 'clayflow/web';
 import {
     Application,
@@ -29,6 +30,8 @@ import { CAUSTIC_SPHERE, CAUSTIC_SUN } from './support/causticScenes';
 import { WATER_SPACING, waterLook, waterScene } from './support/waterScene';
 import { loadHdr } from './support/hdr';
 import { MATERIAL_SHOTS } from './materiais';
+import { PHYSICS_SHOTS } from './fisica';
+import { PARTICLE_SHOTS } from './particulas';
 import { H, W } from './size';
 
 /**
@@ -484,6 +487,8 @@ fn material_fn(s: SurfaceSample, m: StandardMaterial, data: MaterialFnParams) ->
 export const SHOTS: Record<string, Shot> = {
     // A biblioteca de materiais (spec 011, T112): a galeria girando e o material editado (`materiais.ts`).
     ...MATERIAL_SHOTS,
+    ...PHYSICS_SHOTS,
+    ...PARTICLE_SHOTS,
     nuvens: {
         frames: 480,
         warmup: 600,
