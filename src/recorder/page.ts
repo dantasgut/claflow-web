@@ -27,6 +27,11 @@ const BITS = q.get('bits') === '16' ? 16 : 8;
 const AA = q.get('aa');
 /** `?profile=high|medium|low`: o perfil do renderizador (spec 039), antes da cena (o que ela ajusta vale por cima). */
 const PROFILE = q.get('profile');
+/**
+ * Diagnóstico: `?hz=<quadros por segundo>` — a duração de cada quadro gravado (padrão 60). Acima de 60, parte dos
+ * quadros sai sem passo de física, como no app ao vivo numa tela rápida.
+ */
+const HZ = Number(q.get('hz') ?? 60);
 
 function log(msg: string): void {
     console.log(`[gravador] ${msg}`);
@@ -84,7 +89,7 @@ async function main(): Promise<void> {
     }
     for (let i = 0; i < frames; i++) {
         update(i);
-        app.step(1 / 60);
+        app.step(1 / HZ);
         // Na mesma tarefa do quadro: a textura do canvas ainda é a apresentada.
         const pixels = await app.core.readCanvas();
         if (i === 0)
