@@ -625,8 +625,19 @@ export const PARTICLE_SHOTS: Record<string, Shot> = {
             }
             const center: Vec3 = [side / 2, side / 2, side / 2];
             stageSun(app, [-0.4, -1, -0.5], 3);
-            const oxygen = new Species({ mass: 15.9994, charge: -0.82, radius: 1.5 });
-            const hydrogen = new Species({ mass: 1.008, charge: 0.41, radius: 1.5 });
+            // A cor de cada espécie no desenho: o oxigênio vermelho, o hidrogênio branco.
+            const oxygen = new Species({
+                mass: 15.9994,
+                charge: -0.82,
+                radius: 1.5,
+                color: [0.9, 0.12, 0.08],
+            });
+            const hydrogen = new Species({
+                mass: 1.008,
+                charge: 0.41,
+                radius: 1.5,
+                color: [0.95, 0.95, 0.95],
+            });
             const domain = new PairDomain({
                 species: [oxygen, hydrogen],
                 size: [side, side, side],
@@ -648,7 +659,7 @@ export const PARTICLE_SHOTS: Record<string, Shot> = {
                 }),
             );
             app.world.insert(new ElectricLongRange({ constant: WATER.coulomb, openingAngle: 0.3 }));
-            const atoms = new PointSpriteMaterial({ color: [0.9, 0.35, 0.3, 1], radius: 0.55 });
+            const atoms = new PointSpriteMaterial({ color: [1, 1, 1, 1], radius: 0.55 });
             atoms.castsShadow = true;
             app.world.insert(
                 new PairBody({
