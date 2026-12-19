@@ -5,6 +5,7 @@
 // como os smokes dele (`particleEffects`, `smoke`, `embers`, `molecules`, `orbitals`).
 import {
     BoxGeometry,
+    DensitySurface,
     EmitFunction,
     ElectricLongRange,
     FogVolume,
@@ -12,6 +13,9 @@ import {
     GlobalIllumination,
     GravityField,
     HydrogenOrbital,
+    MaterialFunction,
+    NodeGraph,
+    nodes,
     OrbitalMix,
     PairBody,
     PairDomain,
@@ -785,6 +789,52 @@ export const PARTICLE_SHOTS: Record<string, Shot> = {
             );
             const move = stageCamera(app, 0.9, [0, 6, 36], [0, 0, 0], 200);
             return orbit(move, [0, 0, 0], 36, 6, 600);
+        },
+    },
+    // O mesmo campo como superfície de nível (047, T104): o 3d (m = 0) de vidro azul sobre o chão — os dois lobos e o
+    // anel —, a superfície onde a densidade vale 10 % do pico. O raio de Bohr mede 7 cm; o pico de |ψ|² fica no eixo, a
+    // 6 raios do núcleo, e vale 4 · 6⁴ e⁻⁴ / (81² · 6π a³).
+    'orbital-superficie': {
+        frames: 600,
+        build(app) {
+            const BOHR = 0.07;
+            const peak = (4 * 6 ** 4 * Math.exp(-4)) / (81 ** 2 * 6 * Math.PI * BOHR ** 3);
+            stageSun(app);
+            stageFloor(app, 12);
+            app.world.insert(
+                new HydrogenOrbital({ n: 3, l: 2, m: 0, bohr: BOHR, real: true })
+                    .add(
+                        new DensitySurface({
+                            level: 0.1 * peak,
+                            size: [2, 2, 2.4],
+                            center: [0, 1.2, 0],
+                        }),
+                    )
+                    .add(
+                        new MaterialFunction({
+                            graph: new NodeGraph({
+                                nodes: {
+                                    reflect: nodes.bsdf.dielectric.with({ ior: 1.45, roughness: 0.02 }),
+                                    transmit: nodes.bsdf.transmission.with({
+                                        ior: 1.45,
+                                        color: [0.35, 0.6, 0.95],
+                                        depth: 0.3,
+                                    }),
+                                    glass: nodes.closure.add,
+                                    material_out: nodes.output.closure,
+                                },
+                                links: [
+                                    ['reflect.value', 'glass.a'],
+                                    ['transmit.value', 'glass.b'],
+                                    ['glass.value', 'material_out.closure'],
+                                ],
+                                output: 'material_out.value',
+                            }),
+                        }),
+                    ),
+            );
+            const move = stageCamera(app, 0.8, [0, 1.6, 3.4], [0, 1.1, 0], 100);
+            return orbit(move, [0, 1.1, 0], 3.4, 1.6, 600);
         },
     },
 };
