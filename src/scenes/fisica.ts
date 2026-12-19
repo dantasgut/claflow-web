@@ -912,8 +912,8 @@ export const PHYSICS_SHOTS: Record<string, Shot> = {
         build(app) {
             // Cubos de gelatina de 30 cm no XPBD (tetraedros; o material da gelatina do smoke `bodyTypes`) com corpos
             // rígidos: uma caixa rígida cai num cubo; um cubo cai numa esfera rígida parada; um cubo cai na quina de um
-            // degrau parado. Sem cubo contra cubo: dois corpos do mesmo solver se atravessam, e com um do FEM junto (o
-            // contato entre solvers) o passo passava de 16 ms.
+            // degrau parado; e um cubo cai sobre outro (o contato entre corpos do mesmo solver, spec 046 T075). Sem um
+            // cubo do FEM junto: com o contato entre solvers o passo passava de 16 ms.
             world(app);
             stageSun(app);
             stageFloor(app, 24);
@@ -929,7 +929,10 @@ export const PHYSICS_SHOTS: Record<string, Shot> = {
             softBlock(app, cube([-0.15, 0.5, -0.15]), 'XPBD', jelly, color(3));
             rigid(app, { shape: 'box', motion: 'static', halfExtents: [0.25, 0.15, 0.25], position: [1.0, 0.15, 0] }, GRAY);
             softBlock(app, cube([0.98, 0.45, -0.15]), 'XPBD', jelly, color(2));
-            return orbit(stageCamera(app, 0.75, [0, 1.3, 3.6], [0, 0.3, 0]), [0, 0.3, 0], 3.6, 1.2, 1920);
+            // Cubo contra cubo do mesmo solver: um pousado no chão, outro solto 15 cm acima, meio deslocado.
+            softBlock(app, cube([1.85, 0.0, -0.15]), 'XPBD', jelly, color(5));
+            softBlock(app, cube([1.95, 0.45, -0.15]), 'XPBD', jelly, color(6));
+            return orbit(stageCamera(app, 0.75, [0.4, 1.3, 3.8], [0.4, 0.3, 0]), [0.4, 0.3, 0], 3.8, 1.2, 1920);
         },
     },
 };
