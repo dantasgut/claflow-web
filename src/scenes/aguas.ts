@@ -370,18 +370,18 @@ export const WATER_SHOTS: Record<string, Shot> = {
             };
         },
     },
-    // A pedra no lago: a água de partículas acionada pelo toque, a 5 m da câmera.
+    // A pedra no lago: um lago parado com praia; aos 1,5 s uma pedra cai nele a 6 m da câmera, a água em volta do
+    // toque vira partículas (o respingo) e a onda segue pelo lago; aos 8 s cai outra.
     'pedra-no-lago': {
         frames: 900,
         build(app) {
             daylight(app, [-0.4, -0.7, -0.3]);
             lake(app);
-            stone(app, 0, 0);
-            const move = stageCamera(app, 0.9, [3.5, 2.6, 3.5], [0, 0.9, 0], 500);
+            const move = stageCamera(app, 0.9, [4.5, 2.4, 4.5], [0, 0.8, 0], 500);
             return (i) => {
-                // Outra pedra a cada 6 s, depois de a região se desfazer.
-                if (i > 0 && i % 360 === 0) stone(app, 0.2, -0.1);
-                move([3.5, 2.6, 3.5], [0, 0.9, 0]);
+                if (i === 90) stone(app, 0, 0);
+                if (i === 480) stone(app, 0.2, -0.1);
+                move([4.5, 2.4, 4.5], [0, 0.8, 0]);
             };
         },
     },
