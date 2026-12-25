@@ -1,14 +1,17 @@
 // As cenas do terreno e das águas (spec 050 do motor): o mar por espectro até o horizonte, a costa — o relevo escavado
-// pela água, com os rios e os lagos da rede, e o mar — e o rio de águas rasas num canal. O autor declara o vento, a
+// pela água, com os rios e os lagos da rede, e o mar —, o rio de águas rasas num canal e caixas que boiam no mar. O autor declara o vento, a
 // chuva, o nível do mar e o relevo; nenhum código de sombreamento.
 import {
+    BoxGeometry,
     DirectionalLight,
     freshWater,
     freshWaters,
     graphArgument,
+    GravityField,
     nodes,
     ocean,
     RayScene,
+    RigidBody,
     seaWater,
     shallowWater,
     shallowWaterSurface,
@@ -18,6 +21,7 @@ import {
     terrainMaterial,
     terrainRelief,
     Transform,
+    WaterBodies,
     waterNetwork,
     type Application,
     type ShallowWaterRules,
@@ -214,6 +218,30 @@ function river(app: Application): void {
     );
 }
 
+/** Caixas de densidades diferentes soltas sobre o mar: boiam mais fundo ou mais alto, e sobem e descem com as ondas. */
+function floating(app: Application): void {
+    app.world.insert(new GravityField({ acceleration: [0, -9.81, 0, 0] }));
+    app.world.insert(new WaterBodies({ water: 'ocean', density: 1025 }));
+    const crates: readonly (readonly [number, number, readonly [number, number, number]])[] = [
+        [0.25, -3, [0.85, 0.62, 0.3]],
+        [0.5, 0, [0.7, 0.3, 0.2]],
+        [0.85, 3, [0.25, 0.4, 0.6]],
+    ];
+    for (const [ratio, x, color] of crates) {
+        const half: [number, number, number] = [0.6, 0.4, 0.6];
+        app.world.insert(
+            new RigidBody({
+                shape: 'box',
+                halfExtents: half,
+                mass: 1025 * ratio * 8 * half[0] * half[1] * half[2],
+                position: [18 + x, 2.5, 10 + 0.6 * x],
+            })
+                .add(new BoxGeometry({ size: [2 * half[0], 2 * half[1], 2 * half[2]] }))
+                .add(new StandardMaterial({ albedo: [...color, 1], roughness: 0.7 })),
+        );
+    }
+}
+
 export const WATER_SHOTS: Record<string, Shot> = {
     // O mar por espectro até o horizonte, com o céu e o sol: a câmera a 6 m da água, andando devagar.
     mar: {
@@ -226,6 +254,17 @@ export const WATER_SHOTS: Record<string, Shot> = {
                 const x = i * 0.05;
                 move([x, 6, 0.6 * x], [x + 60, 2, 0.6 * x + 35]);
             };
+        },
+    },
+    // Objetos na água: três caixas de densidades diferentes soltas sobre o mar.
+    'objeto-na-agua': {
+        frames: 600,
+        build(app) {
+            daylight(app, [-0.5, -0.45, -0.3]);
+            openSea(app);
+            floating(app);
+            const move = stageCamera(app, 0.8, [4, 3.5, 2], [18, 0.3, 10], 60_000);
+            return () => move([4, 3.5, 2], [18, 0.3, 10]);
         },
     },
     // A costa: o relevo que a água escavou, os rios e os lagos da rede, e o mar. A câmera sobrevoa devagar.
