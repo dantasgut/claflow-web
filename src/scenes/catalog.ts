@@ -32,6 +32,7 @@ import { loadHdr } from './support/hdr';
 import { MATERIAL_SHOTS } from './materiais';
 import { PHYSICS_SHOTS } from './fisica';
 import { PARTICLE_SHOTS } from './particulas';
+import { WATER_SHOTS } from './aguas';
 import { GEOMETRY_SHOTS } from './geometria';
 import { H, W } from './size';
 
@@ -492,6 +493,8 @@ export const SHOTS: Record<string, Shot> = {
     ...PARTICLE_SHOTS,
     // O Grafo de Geometria (spec 049 do motor): o chão por ruído com pedras nas encostas (`geometria.ts`).
     ...GEOMETRY_SHOTS,
+    // O terreno e as águas (spec 050 do motor): o mar, a costa e o rio (`aguas.ts`).
+    ...WATER_SHOTS,
     nuvens: {
         frames: 480,
         warmup: 600,
