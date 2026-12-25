@@ -131,6 +131,10 @@ function valley(): TerrainOptions {
                 v_skew: value(0.2),
                 v_lean: nodes.math.mul,
                 v_u: nodes.math.add,
+                // A linha do paredão não é reta: anda uns 3 m para lá e para cá com o ruído fino.
+                v_jagged: value(8),
+                v_jag: nodes.math.mul,
+                v_uj: nodes.math.add,
                 v_from: value(-0.8),
                 v_to: value(0.8),
                 v_step: nodes.math.smoothstep,
@@ -155,6 +159,22 @@ function valley(): TerrainOptions {
                 v_c: nodes.math.add,
                 v_e: nodes.math.add,
                 v_out: nodes.math.add,
+                // O entalhe: nos 30 m antes do paredão a rocha sobe 2,5 m dos dois lados do eixo e o rio passa por uma
+                // fenda de uns 4 m — a queda sai estreita, encaixada na rocha.
+                n_a0: value(-34),
+                n_a1: value(-26),
+                n_enter: nodes.math.smoothstep,
+                n_b0: value(-1),
+                n_b1: value(1),
+                n_leave: nodes.math.smoothstep,
+                n_zone: nodes.math.sub,
+                n_s0: value(1.5),
+                n_s1: value(5),
+                n_side: nodes.math.smoothstep,
+                n_high: value(2.5),
+                n_part: nodes.math.mul,
+                n_lip: nodes.math.mul,
+                n_final: nodes.math.add,
             } as never,
             links: [
                 ...base.links,
@@ -186,7 +206,11 @@ function valley(): TerrainOptions {
                 ['v_lean.value', 'v_u.b'],
                 ['v_from.value', 'v_step.edge0'],
                 ['v_to.value', 'v_step.edge1'],
-                ['v_u.value', 'v_step.x'],
+                [detail.output, 'v_jag.a'],
+                ['v_jagged.value', 'v_jag.b'],
+                ['v_u.value', 'v_uj.a'],
+                ['v_jag.value', 'v_uj.b'],
+                ['v_uj.value', 'v_step.x'],
                 ['v_step.value', 'v_scarp.a'],
                 ['v_drop.value', 'v_scarp.b'],
                 ['v_xyz.x', 'v_dx.a'],
@@ -215,22 +239,41 @@ function valley(): TerrainOptions {
                 ['v_basin.value', 'v_e.b'],
                 ['v_e.value', 'v_out.a'],
                 [detail.output, 'v_out.b'],
+                ['n_a0.value', 'n_enter.edge0'],
+                ['n_a1.value', 'n_enter.edge1'],
+                ['v_uj.value', 'n_enter.x'],
+                ['n_b0.value', 'n_leave.edge0'],
+                ['n_b1.value', 'n_leave.edge1'],
+                ['v_uj.value', 'n_leave.x'],
+                ['n_enter.value', 'n_zone.a'],
+                ['n_leave.value', 'n_zone.b'],
+                ['n_s0.value', 'n_side.edge0'],
+                ['n_s1.value', 'n_side.edge1'],
+                ['v_d.value', 'n_side.x'],
+                ['n_zone.value', 'n_part.a'],
+                ['n_side.value', 'n_part.b'],
+                ['n_part.value', 'n_lip.a'],
+                ['n_high.value', 'n_lip.b'],
+                ['v_out.value', 'n_final.a'],
+                ['n_lip.value', 'n_final.b'],
             ],
-            output: 'v_out.value',
+            output: 'n_final.value',
         },
     };
 }
 
 /**
- * A resistência da rocha do vale à água: 40 m de escavação no máximo, e só meio metro na faixa do degrau (a rocha
+ * A resistência da rocha do vale à água: 40 m de escavação no máximo, e só meio metro do entalhe ao pé do paredão (a rocha
  * dura: a queda fica) e em volta da bacia do lago (a soleira não é rebaixada). Lê os nós da regra do relevo (`valley`).
  */
 function valleyRock(): TerrainHeightRule {
     return {
         nodes: {
+            r_off: value(15),
+            r_mid: nodes.math.add,
             r_across: nodes.math.abs,
-            r_s0: value(4),
-            r_s1: value(10),
+            r_s0: value(21),
+            r_s1: value(27),
             r_step: nodes.math.smoothstep,
             r_l0: value(90),
             r_l1: value(120),
@@ -242,7 +285,9 @@ function valleyRock(): TerrainHeightRule {
             r_out: nodes.math.add,
         } as never,
         links: [
-            ['v_u.value', 'r_across.x'],
+            ['v_u.value', 'r_mid.a'],
+            ['r_off.value', 'r_mid.b'],
+            ['r_mid.value', 'r_across.x'],
             ['r_s0.value', 'r_step.edge0'],
             ['r_s1.value', 'r_step.edge1'],
             ['r_across.value', 'r_step.x'],
