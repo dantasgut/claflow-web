@@ -1,5 +1,6 @@
 // As cenas do terreno e das águas (spec 050 do motor): o mar por espectro até o horizonte, a costa — o relevo escavado
-// pela água, com os rios e os lagos da rede, e o mar —, o rio de águas rasas num canal e caixas que boiam no mar. O autor declara o vento, a
+// pela água, com os rios e os lagos da rede, e o mar —, o rio de águas rasas num canal, caixas que boiam no mar e a
+// pedra no lago (a água de partículas acionada pelo toque). O autor declara o vento, a
 // chuva, o nível do mar e o relevo; nenhum código de sombreamento.
 import {
     BoxGeometry,
@@ -10,12 +11,14 @@ import {
     GravityField,
     nodes,
     ocean,
+    particleWater,
     RayScene,
     RigidBody,
     seaWater,
     shallowWater,
     shallowWaterSurface,
     Sky,
+    SphereGeometry,
     StandardMaterial,
     terrain,
     terrainMaterial,
@@ -242,6 +245,92 @@ function floating(app: Application): void {
     }
 }
 
+/** O fundo de um lago com praia: plano até 8 m do centro, depois sobe 0,5 m por metro. `level` 0 dá o fundo; outro valor, a profundidade da água nesse nível. */
+function pond(t: string, level: number): { nodes: Record<string, unknown>; links: [string, string][]; output: string } {
+    return {
+        nodes: {
+            [`${t}_at`]: graphArgument('position'),
+            [`${t}_xyz`]: nodes.math.split3,
+            [`${t}_ax`]: nodes.math.abs,
+            [`${t}_az`]: nodes.math.abs,
+            [`${t}_far`]: nodes.math.max,
+            ...value(`${t}_from`, 8),
+            [`${t}_past`]: nodes.math.sub,
+            ...value(`${t}_zero`, 0),
+            [`${t}_beach`]: nodes.math.max,
+            ...value(`${t}_slope`, level === 0 ? 0.5 : -0.5),
+            [`${t}_rise`]: nodes.math.mul,
+            ...value(`${t}_base`, level),
+            [`${t}_sum`]: nodes.math.add,
+            [`${t}_out`]: nodes.math.max,
+        },
+        links: [
+            [`${t}_at.value`, `${t}_xyz.v`],
+            [`${t}_xyz.x`, `${t}_ax.x`],
+            [`${t}_xyz.z`, `${t}_az.x`],
+            [`${t}_ax.value`, `${t}_far.a`],
+            [`${t}_az.value`, `${t}_far.b`],
+            [`${t}_far.value`, `${t}_past.a`],
+            [`${t}_from.value`, `${t}_past.b`],
+            [`${t}_past.value`, `${t}_beach.a`],
+            [`${t}_zero.value`, `${t}_beach.b`],
+            [`${t}_beach.value`, `${t}_rise.a`],
+            [`${t}_slope.value`, `${t}_rise.b`],
+            [`${t}_rise.value`, `${t}_sum.a`],
+            [`${t}_base.value`, `${t}_sum.b`],
+            [`${t}_sum.value`, `${t}_out.a`],
+            [`${t}_zero.value`, `${t}_out.b`],
+        ],
+        output: `${t}_out.value`,
+    };
+}
+
+/** Uma pedra de 15 cm de raio solta sobre o ponto (x, z) do lago. */
+function stone(app: Application, x: number, z: number): void {
+    app.world.insert(
+        new RigidBody({
+            shape: 'sphere',
+            radius: 0.15,
+            mass: 2500 * (4 / 3) * Math.PI * 0.15 ** 3,
+            position: [x, 2.2, z],
+        })
+            .add(new SphereGeometry({ radius: 0.15 }))
+            .add(new StandardMaterial({ albedo: [0.4, 0.38, 0.36, 1], roughness: 0.8 })),
+    );
+}
+
+/**
+ * Um lago de 1 m de fundo com praia, e a água de partículas acionada: onde a pedra toca, a água de uma caixa em volta
+ * vira partículas (o respingo, a coroa), a onda segue pelo lago, e a caixa volta a ser do lago quando acalma.
+ */
+function lake(app: Application): void {
+    app.world.insert(new GravityField({ acceleration: [0, -9.81, 0, 0] }));
+    const rules = { bed: pond('bed', 0), depth: pond('depth', 1) } as unknown as ShallowWaterRules;
+    const water = shallowWater({ resolution: [96, 96], cell: 0.25 }, rules);
+    app.world.insert(water);
+    app.world.insert(
+        shallowWaterSurface(water)
+            .add(new StandardMaterial())
+            .add(freshWater())
+            .add(new Transform({ position: [...water.center, 1] })),
+    );
+    app.world.insert(new WaterBodies({ water: 'shallow' }));
+    const wet = particleWater(water, { capacity: 20000, radius: 1, calm: 1.5, depth: 1, look: freshWater() });
+    for (const e of wet.entities) app.world.insert(e);
+    const ground = pond('ground', 0);
+    app.world.insert(
+        terrain({
+            cells: 64,
+            nearResolution: 0.25,
+            extent: 200,
+            collider: false,
+            height: { nodes: ground.nodes as never, links: ground.links, output: ground.output },
+        })
+            .add(new StandardMaterial({ albedo: [0.5, 0.45, 0.36, 1], roughness: 0.9 }))
+            .add(new Transform()),
+    );
+}
+
 export const WATER_SHOTS: Record<string, Shot> = {
     // O mar por espectro até o horizonte, com o céu e o sol: a câmera a 6 m da água, andando devagar.
     mar: {
@@ -278,6 +367,21 @@ export const WATER_SHOTS: Record<string, Shot> = {
             return (i) => {
                 const x = i * 0.6;
                 move([x, 120, 0.5 * x], [x + 400, 20, 0.5 * x + 240]);
+            };
+        },
+    },
+    // A pedra no lago: a água de partículas acionada pelo toque, a 5 m da câmera.
+    'pedra-no-lago': {
+        frames: 900,
+        build(app) {
+            daylight(app, [-0.4, -0.7, -0.3]);
+            lake(app);
+            stone(app, 0, 0);
+            const move = stageCamera(app, 0.9, [3.5, 2.6, 3.5], [0, 0.9, 0], 500);
+            return (i) => {
+                // Outra pedra a cada 6 s, depois de a região se desfazer.
+                if (i > 0 && i % 360 === 0) stone(app, 0.2, -0.1);
+                move([3.5, 2.6, 3.5], [0, 0.9, 0]);
             };
         },
     },
