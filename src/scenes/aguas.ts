@@ -377,11 +377,19 @@ export const WATER_SHOTS: Record<string, Shot> = {
         build(app) {
             daylight(app, [-0.4, -0.7, -0.3]);
             lake(app);
-            const move = stageCamera(app, 0.9, [4.5, 2.4, 4.5], [0, 0.8, 0], 500);
+            const move = stageCamera(app, 0.9, [3.2, 2.0, 3.2], [0, 0.9, 0], 500);
+            // O quadro pedido pode pular números (a cena segue o tempo): cada pedra cai uma vez, passado o quadro dela.
+            let dropped = 0;
             return (i) => {
-                if (i === 90) stone(app, 0, 0);
-                if (i === 480) stone(app, 0.2, -0.1);
-                move([4.5, 2.4, 4.5], [0, 0.8, 0]);
+                if (dropped === 0 && i >= 90) {
+                    stone(app, 0, 0);
+                    dropped = 1;
+                }
+                if (dropped === 1 && i >= 480) {
+                    stone(app, 0.2, -0.1);
+                    dropped = 2;
+                }
+                move([3.2, 2.0, 3.2], [0, 0.9, 0]);
             };
         },
     },
