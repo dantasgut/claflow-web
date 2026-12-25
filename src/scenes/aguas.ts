@@ -76,7 +76,11 @@ const value = (id: string, v: number): Record<string, unknown> => ({
  * O canal do rio de águas rasas: 80 m com declive de 0,5 %, fundo de 4 m e margens a 45° de 1,5 m de altura; `t` prefixa os nós da regra.
  * Devolve os nós, as ligações e a porta do chão; `x` e `|z|` ficam em `<t>_xyz.x` e `<t>_abs.value`.
  */
-function channel(t: string): { nodes: Record<string, unknown>; links: [string, string][] } {
+/** O fundo do canal: inclinado, com as margens; com `drop`, cai essa altura de uma vez em x = 0 (a queda). */
+function channel(
+    t: string,
+    drop = 0,
+): { nodes: Record<string, unknown>; links: [string, string][] } {
     return {
         nodes: {
             [`${t}_at`]: graphArgument('position'),
@@ -91,6 +95,13 @@ function channel(t: string): { nodes: Record<string, unknown>; links: [string, s
             [`${t}_rise`]: nodes.math.min,
             ...value(`${t}_slope`, -0.005),
             [`${t}_fall`]: nodes.math.mul,
+            [`${t}_slab`]: nodes.math.add,
+            // A queda: −drop onde x > 0.
+            ...value(`${t}_sharp`, 1e6),
+            [`${t}_ramp`]: nodes.math.mul,
+            [`${t}_step`]: nodes.math.clamp,
+            ...value(`${t}_drop`, -drop),
+            [`${t}_down`]: nodes.math.mul,
             [`${t}_bed`]: nodes.math.add,
         },
         links: [
@@ -104,8 +115,15 @@ function channel(t: string): { nodes: Record<string, unknown>; links: [string, s
             [`${t}_slope.value`, `${t}_fall.b`],
             [`${t}_bank.value`, `${t}_rise.a`],
             [`${t}_top.value`, `${t}_rise.b`],
-            [`${t}_fall.value`, `${t}_bed.a`],
-            [`${t}_rise.value`, `${t}_bed.b`],
+            [`${t}_fall.value`, `${t}_slab.a`],
+            [`${t}_rise.value`, `${t}_slab.b`],
+            [`${t}_xyz.x`, `${t}_ramp.a`],
+            [`${t}_sharp.value`, `${t}_ramp.b`],
+            [`${t}_ramp.value`, `${t}_step.x`],
+            [`${t}_step.value`, `${t}_down.a`],
+            [`${t}_drop.value`, `${t}_down.b`],
+            [`${t}_slab.value`, `${t}_bed.a`],
+            [`${t}_down.value`, `${t}_bed.b`],
         ],
     };
 }
@@ -140,18 +158,36 @@ function side(
  * O rio: águas rasas num canal de 80 m, com uma fonte de 3 m³/s na cabeceira e o nível imposto na foz. A água desce o
  * canal seco, a frente avança, e o rio chega ao regime.
  */
-function river(app: Application): void {
+function river(app: Application, drop = 0): void {
     const [NX, NZ, CELL] = [160, 32, 0.5];
     const head = -0.5 * (NX - 1) * CELL + 3.5 * CELL;
     const mouth = 0.5 * (NX - 1) * CELL - 2.5 * CELL;
-    const bedRule = channel('bed');
-    const src = channel('src');
+    const bedRule = channel('bed', drop);
+    const src = channel('src', drop);
     const up = side('src_up', 'src_xyz.x', head, 1);
     const within = side('src_in', 'src_abs.value', 2, 1);
-    const lvl = channel('lvl');
+    const lvl = channel('lvl', drop);
     const down = side('lvl_down', 'lvl_xyz.x', mouth, -1);
+    // A água de começo: meio metro sobre o fundo do canal (o canal seco levaria um minuto para encher).
+    const wet = channel('wet', drop);
     const rules = {
         bed: { nodes: bedRule.nodes, links: bedRule.links, output: 'bed_bed.value' },
+        depth: {
+            nodes: {
+                ...wet.nodes,
+                ...value('wet_full', 0.5),
+                wet_left: nodes.math.sub,
+                wet_out: nodes.math.max,
+            },
+            links: [
+                ...wet.links,
+                ['wet_full.value', 'wet_left.a'],
+                ['wet_bank.value', 'wet_left.b'],
+                ['wet_left.value', 'wet_out.a'],
+                ['wet_zero.value', 'wet_out.b'],
+            ],
+            output: 'wet_out.value',
+        },
         source: {
             nodes: {
                 ...src.nodes,
@@ -177,7 +213,7 @@ function river(app: Application): void {
             nodes: {
                 ...lvl.nodes,
                 ...down.nodes,
-                ...value('lvl_depth', 0.5),
+                ...value('lvl_depth', 0.5 - drop),
                 lvl_surface: nodes.math.add,
                 ...value('lvl_none', -3e38),
                 lvl_out: nodes.math.mix,
@@ -199,11 +235,11 @@ function river(app: Application): void {
     app.world.insert(
         shallowWaterSurface(water)
             .add(new StandardMaterial())
-            .add(freshWater())
+            .add(freshWater({ foam: true }))
             .add(new Transform({ position: [...water.center, 1] })),
     );
     // O leito: a mesma forma do chão das águas rasas, como relevo de um terreno pequeno.
-    const ground = channel('ground');
+    const ground = channel('ground', drop);
     app.world.insert(
         terrain({
             cells: 64,
@@ -311,7 +347,7 @@ function lake(app: Application): void {
     app.world.insert(
         shallowWaterSurface(water)
             .add(new StandardMaterial())
-            .add(freshWater())
+            .add(freshWater({ foam: true }))
             .add(new Transform({ position: [...water.center, 1] })),
     );
     app.world.insert(new WaterBodies({ water: 'shallow' }));
@@ -393,7 +429,18 @@ export const WATER_SHOTS: Record<string, Shot> = {
             };
         },
     },
-    // O rio de águas rasas: a água desce o canal seco e chega ao regime.
+    // O rio e a cachoeira: o canal cai 5 m de uma vez; a água sai pela borda, a base da queda fica branca de espuma, e a
+    // espuma desce o rio e se desfaz.
+    'rio-e-cachoeira': {
+        frames: 900,
+        build(app) {
+            daylight(app, [-0.4, -0.7, -0.3]);
+            river(app, 5);
+            const move = stageCamera(app, 0.9, [14, 1.5, 10], [0, -2.5, 0], 2000);
+            return () => move([14, 1.5, 10], [0, -2.5, 0]);
+        },
+    },
+    // O rio de águas rasas num canal: a água entra na cabeceira e sai na foz.
     rio: {
         frames: 900,
         build(app) {
