@@ -1,5 +1,6 @@
 // As cenas do terreno e das águas (spec 050 do motor): o mar por espectro até o horizonte, a costa — o relevo escavado
-// pela água, com os rios e os lagos da rede, e o mar —, o rio de águas rasas num canal e caixas que boiam no mar. O autor declara o vento, a
+// pela água, com os rios e os lagos da rede, e o mar —, o rio de águas rasas num canal, caixas que boiam no mar e a
+// pedra no lago (a água de partículas acionada pelo toque). O autor declara o vento, a
 // chuva, o nível do mar e o relevo; nenhum código de sombreamento.
 import {
     BoxGeometry,
@@ -10,12 +11,14 @@ import {
     GravityField,
     nodes,
     ocean,
+    particleWater,
     RayScene,
     RigidBody,
     seaWater,
     shallowWater,
     shallowWaterSurface,
     Sky,
+    SphereGeometry,
     StandardMaterial,
     terrain,
     terrainMaterial,
@@ -73,7 +76,11 @@ const value = (id: string, v: number): Record<string, unknown> => ({
  * O canal do rio de águas rasas: 80 m com declive de 0,5 %, fundo de 4 m e margens a 45° de 1,5 m de altura; `t` prefixa os nós da regra.
  * Devolve os nós, as ligações e a porta do chão; `x` e `|z|` ficam em `<t>_xyz.x` e `<t>_abs.value`.
  */
-function channel(t: string): { nodes: Record<string, unknown>; links: [string, string][] } {
+/** O fundo do canal: inclinado, com as margens; com `drop`, cai essa altura de uma vez em x = 0 (a queda). */
+function channel(
+    t: string,
+    drop = 0,
+): { nodes: Record<string, unknown>; links: [string, string][] } {
     return {
         nodes: {
             [`${t}_at`]: graphArgument('position'),
@@ -88,6 +95,13 @@ function channel(t: string): { nodes: Record<string, unknown>; links: [string, s
             [`${t}_rise`]: nodes.math.min,
             ...value(`${t}_slope`, -0.005),
             [`${t}_fall`]: nodes.math.mul,
+            [`${t}_slab`]: nodes.math.add,
+            // A queda: −drop onde x > 0.
+            ...value(`${t}_sharp`, 1e6),
+            [`${t}_ramp`]: nodes.math.mul,
+            [`${t}_step`]: nodes.math.clamp,
+            ...value(`${t}_drop`, -drop),
+            [`${t}_down`]: nodes.math.mul,
             [`${t}_bed`]: nodes.math.add,
         },
         links: [
@@ -101,8 +115,15 @@ function channel(t: string): { nodes: Record<string, unknown>; links: [string, s
             [`${t}_slope.value`, `${t}_fall.b`],
             [`${t}_bank.value`, `${t}_rise.a`],
             [`${t}_top.value`, `${t}_rise.b`],
-            [`${t}_fall.value`, `${t}_bed.a`],
-            [`${t}_rise.value`, `${t}_bed.b`],
+            [`${t}_fall.value`, `${t}_slab.a`],
+            [`${t}_rise.value`, `${t}_slab.b`],
+            [`${t}_xyz.x`, `${t}_ramp.a`],
+            [`${t}_sharp.value`, `${t}_ramp.b`],
+            [`${t}_ramp.value`, `${t}_step.x`],
+            [`${t}_step.value`, `${t}_down.a`],
+            [`${t}_drop.value`, `${t}_down.b`],
+            [`${t}_slab.value`, `${t}_bed.a`],
+            [`${t}_down.value`, `${t}_bed.b`],
         ],
     };
 }
@@ -137,18 +158,36 @@ function side(
  * O rio: águas rasas num canal de 80 m, com uma fonte de 3 m³/s na cabeceira e o nível imposto na foz. A água desce o
  * canal seco, a frente avança, e o rio chega ao regime.
  */
-function river(app: Application): void {
+function river(app: Application, drop = 0): void {
     const [NX, NZ, CELL] = [160, 32, 0.5];
     const head = -0.5 * (NX - 1) * CELL + 3.5 * CELL;
     const mouth = 0.5 * (NX - 1) * CELL - 2.5 * CELL;
-    const bedRule = channel('bed');
-    const src = channel('src');
+    const bedRule = channel('bed', drop);
+    const src = channel('src', drop);
     const up = side('src_up', 'src_xyz.x', head, 1);
     const within = side('src_in', 'src_abs.value', 2, 1);
-    const lvl = channel('lvl');
+    const lvl = channel('lvl', drop);
     const down = side('lvl_down', 'lvl_xyz.x', mouth, -1);
+    // A água de começo: meio metro sobre o fundo do canal (o canal seco levaria um minuto para encher).
+    const wet = channel('wet', drop);
     const rules = {
         bed: { nodes: bedRule.nodes, links: bedRule.links, output: 'bed_bed.value' },
+        depth: {
+            nodes: {
+                ...wet.nodes,
+                ...value('wet_full', 0.5),
+                wet_left: nodes.math.sub,
+                wet_out: nodes.math.max,
+            },
+            links: [
+                ...wet.links,
+                ['wet_full.value', 'wet_left.a'],
+                ['wet_bank.value', 'wet_left.b'],
+                ['wet_left.value', 'wet_out.a'],
+                ['wet_zero.value', 'wet_out.b'],
+            ],
+            output: 'wet_out.value',
+        },
         source: {
             nodes: {
                 ...src.nodes,
@@ -174,7 +213,7 @@ function river(app: Application): void {
             nodes: {
                 ...lvl.nodes,
                 ...down.nodes,
-                ...value('lvl_depth', 0.5),
+                ...value('lvl_depth', 0.5 - drop),
                 lvl_surface: nodes.math.add,
                 ...value('lvl_none', -3e38),
                 lvl_out: nodes.math.mix,
@@ -196,11 +235,11 @@ function river(app: Application): void {
     app.world.insert(
         shallowWaterSurface(water)
             .add(new StandardMaterial())
-            .add(freshWater())
+            .add(freshWater({ foam: true }))
             .add(new Transform({ position: [...water.center, 1] })),
     );
     // O leito: a mesma forma do chão das águas rasas, como relevo de um terreno pequeno.
-    const ground = channel('ground');
+    const ground = channel('ground', drop);
     app.world.insert(
         terrain({
             cells: 64,
@@ -242,6 +281,92 @@ function floating(app: Application): void {
     }
 }
 
+/** O fundo de um lago com praia: plano até 8 m do centro, depois sobe 0,5 m por metro. `level` 0 dá o fundo; outro valor, a profundidade da água nesse nível. */
+function pond(t: string, level: number): { nodes: Record<string, unknown>; links: [string, string][]; output: string } {
+    return {
+        nodes: {
+            [`${t}_at`]: graphArgument('position'),
+            [`${t}_xyz`]: nodes.math.split3,
+            [`${t}_ax`]: nodes.math.abs,
+            [`${t}_az`]: nodes.math.abs,
+            [`${t}_far`]: nodes.math.max,
+            ...value(`${t}_from`, 8),
+            [`${t}_past`]: nodes.math.sub,
+            ...value(`${t}_zero`, 0),
+            [`${t}_beach`]: nodes.math.max,
+            ...value(`${t}_slope`, level === 0 ? 0.5 : -0.5),
+            [`${t}_rise`]: nodes.math.mul,
+            ...value(`${t}_base`, level),
+            [`${t}_sum`]: nodes.math.add,
+            [`${t}_out`]: nodes.math.max,
+        },
+        links: [
+            [`${t}_at.value`, `${t}_xyz.v`],
+            [`${t}_xyz.x`, `${t}_ax.x`],
+            [`${t}_xyz.z`, `${t}_az.x`],
+            [`${t}_ax.value`, `${t}_far.a`],
+            [`${t}_az.value`, `${t}_far.b`],
+            [`${t}_far.value`, `${t}_past.a`],
+            [`${t}_from.value`, `${t}_past.b`],
+            [`${t}_past.value`, `${t}_beach.a`],
+            [`${t}_zero.value`, `${t}_beach.b`],
+            [`${t}_beach.value`, `${t}_rise.a`],
+            [`${t}_slope.value`, `${t}_rise.b`],
+            [`${t}_rise.value`, `${t}_sum.a`],
+            [`${t}_base.value`, `${t}_sum.b`],
+            [`${t}_sum.value`, `${t}_out.a`],
+            [`${t}_zero.value`, `${t}_out.b`],
+        ],
+        output: `${t}_out.value`,
+    };
+}
+
+/** Uma pedra de 15 cm de raio solta sobre o ponto (x, z) do lago. */
+function stone(app: Application, x: number, z: number): void {
+    app.world.insert(
+        new RigidBody({
+            shape: 'sphere',
+            radius: 0.15,
+            mass: 2500 * (4 / 3) * Math.PI * 0.15 ** 3,
+            position: [x, 2.2, z],
+        })
+            .add(new SphereGeometry({ radius: 0.15 }))
+            .add(new StandardMaterial({ albedo: [0.4, 0.38, 0.36, 1], roughness: 0.8 })),
+    );
+}
+
+/**
+ * Um lago de 1 m de fundo com praia, e a água de partículas acionada: onde a pedra toca, a água de uma caixa em volta
+ * vira partículas (o respingo, a coroa), a onda segue pelo lago, e a caixa volta a ser do lago quando acalma.
+ */
+function lake(app: Application): void {
+    app.world.insert(new GravityField({ acceleration: [0, -9.81, 0, 0] }));
+    const rules = { bed: pond('bed', 0), depth: pond('depth', 1) } as unknown as ShallowWaterRules;
+    const water = shallowWater({ resolution: [96, 96], cell: 0.25 }, rules);
+    app.world.insert(water);
+    app.world.insert(
+        shallowWaterSurface(water)
+            .add(new StandardMaterial())
+            .add(freshWater({ foam: true }))
+            .add(new Transform({ position: [...water.center, 1] })),
+    );
+    app.world.insert(new WaterBodies({ water: 'shallow' }));
+    const wet = particleWater(water, { capacity: 20000, radius: 1, calm: 1.5, depth: 1, look: freshWater() });
+    for (const e of wet.entities) app.world.insert(e);
+    const ground = pond('ground', 0);
+    app.world.insert(
+        terrain({
+            cells: 64,
+            nearResolution: 0.25,
+            extent: 200,
+            collider: false,
+            height: { nodes: ground.nodes as never, links: ground.links, output: ground.output },
+        })
+            .add(new StandardMaterial({ albedo: [0.5, 0.45, 0.36, 1], roughness: 0.9 }))
+            .add(new Transform()),
+    );
+}
+
 export const WATER_SHOTS: Record<string, Shot> = {
     // O mar por espectro até o horizonte, com o céu e o sol: a câmera a 6 m da água, andando devagar.
     mar: {
@@ -281,7 +406,41 @@ export const WATER_SHOTS: Record<string, Shot> = {
             };
         },
     },
-    // O rio de águas rasas: a água desce o canal seco e chega ao regime.
+    // A pedra no lago: um lago parado com praia; aos 1,5 s uma pedra cai nele a 6 m da câmera, a água em volta do
+    // toque vira partículas (o respingo) e a onda segue pelo lago; aos 8 s cai outra.
+    'pedra-no-lago': {
+        frames: 900,
+        build(app) {
+            daylight(app, [-0.4, -0.7, -0.3]);
+            lake(app);
+            const move = stageCamera(app, 0.9, [3.2, 2.0, 3.2], [0, 0.9, 0], 500);
+            // O quadro pedido pode pular números (a cena segue o tempo): cada pedra cai uma vez, passado o quadro dela.
+            let dropped = 0;
+            return (i) => {
+                if (dropped === 0 && i >= 90) {
+                    stone(app, 0, 0);
+                    dropped = 1;
+                }
+                if (dropped === 1 && i >= 480) {
+                    stone(app, 0.2, -0.1);
+                    dropped = 2;
+                }
+                move([3.2, 2.0, 3.2], [0, 0.9, 0]);
+            };
+        },
+    },
+    // O rio e a cachoeira: o canal cai 5 m de uma vez; a água sai pela borda, a base da queda fica branca de espuma, e a
+    // espuma desce o rio e se desfaz.
+    'rio-e-cachoeira': {
+        frames: 900,
+        build(app) {
+            daylight(app, [-0.4, -0.7, -0.3]);
+            river(app, 5);
+            const move = stageCamera(app, 0.9, [14, 1.5, 10], [0, -2.5, 0], 2000);
+            return () => move([14, 1.5, 10], [0, -2.5, 0]);
+        },
+    },
+    // O rio de águas rasas num canal: a água entra na cabeceira e sai na foz.
     rio: {
         frames: 900,
         build(app) {
