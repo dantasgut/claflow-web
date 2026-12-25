@@ -276,18 +276,29 @@ function water(app: Application): void {
                     0.1 + SPACING * (y + 0.5),
                     0.1 + SPACING * (k + 0.5),
                 );
-    const body = new FluidBody({ solver: 'PBF', position, capacity: 140_000 }).add(waterLook());
+    const body = new FluidBody({ solver: 'PBF', position, capacity: 170_000 }).add(waterLook());
     app.world.insert(body);
-    // O riacho: 0,08 m³/s entrando no leito, 2 m antes da queda (uma faixa de 50 × 16 cm a 1 m/s).
+    // O riacho: 0,2 m³/s entrando no leito, 2 m antes da queda (uma faixa de 60 × 24 cm a 1,4 m/s).
     app.world.insert(
         new ParticleSource({
             target: body,
-            rate: 0.08 / SPACING ** 3,
-            lifetime: 40,
-            shape: new BoxEmitterShape([0, 3.7, -3.6], [0.25, 0.08, 0.05], [0, 0, 1]),
+            rate: 0.2 / SPACING ** 3,
+            lifetime: 22,
+            shape: new BoxEmitterShape([0, 3.75, -3.6], [0.3, 0.12, 0.05], [0, 0, 1.4]),
         }).add(new Transform()),
     );
-    app.world.insert(new DiffuseParticles({ source: body, maxParticles: 65_536 }));
+    // A água branca: a espuma, o borrifo e as bolhas onde a água prende ar (a queda, o impacto no poço), no tamanho
+    // desta escala.
+    app.world.insert(
+        new DiffuseParticles({
+            source: body,
+            maxParticles: 262_144,
+            trappedAirRate: 60,
+            waveCrestRate: 60,
+            lifetime: 2.5,
+            appearance: { foamRadius: 0.02, sprayRadius: 0.012, bubbleRadius: 0.012 },
+        }),
+    );
 }
 
 export const WATERFALL_SHOTS: Record<string, Shot> = {
@@ -301,10 +312,10 @@ export const WATERFALL_SHOTS: Record<string, Shot> = {
             app.world.insert(new RayScene());
             rock(app);
             water(app);
-            const move = stageCamera(app, 0.8, [3.2, 1.6, 5.2], [0, 1.0, 0], 200);
+            const move = stageCamera(app, 0.8, [3.4, 2.4, 5.6], [0, 0.7, 0.4], 200);
             return (i) => {
                 const a = 0.55 + 0.25 * Math.sin((2 * Math.PI * i) / 900);
-                move([6.1 * Math.sin(a), 1.6, 6.1 * Math.cos(a)], [0, 1.0, 0]);
+                move([6.6 * Math.sin(a), 2.4, 6.6 * Math.cos(a)], [0, 0.7, 0.4]);
             };
         },
     },
