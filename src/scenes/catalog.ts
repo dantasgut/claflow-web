@@ -33,6 +33,7 @@ import { MATERIAL_SHOTS } from './materiais';
 import { PHYSICS_SHOTS } from './fisica';
 import { PARTICLE_SHOTS } from './particulas';
 import { WATER_SHOTS } from './aguas';
+import { WATERFALL_SHOTS } from './cachoeira';
 import { GEOMETRY_SHOTS } from './geometria';
 import { H, W } from './size';
 
@@ -495,6 +496,7 @@ export const SHOTS: Record<string, Shot> = {
     ...GEOMETRY_SHOTS,
     // O terreno e as águas (spec 050 do motor): o mar, a costa e o rio (`aguas.ts`).
     ...WATER_SHOTS,
+    ...WATERFALL_SHOTS,
     nuvens: {
         frames: 480,
         warmup: 600,
