@@ -72,8 +72,8 @@ const value = (v: number): unknown => nodes.math.value.with({ value: v });
 
 /**
  * O relevo do vale, por regras (o Grafo de Geometria): um vale em meandro (o eixo em z = 35 sen(x / 90)) que desce
- * 0,6 % para +x, com o fundo plano de uns 25 m e as encostas que sobem até os morros de ruído em camadas; um degrau de
- * rocha de 14 m atravessa o vale em x ≈ 0 (onde o rio cai) e, abaixo dele, uma bacia de 3 m (onde a água se junta num
+ * 0,6 % para +x, com o fundo plano de uns 25 m e as encostas que sobem até os morros de ruído em camadas; um paredão de
+ * rocha de 14 m atravessa o vale em x ≈ 0 (onde o rio cai) e, abaixo dele, uma bacia de 7 m (onde a água se junta num
  * lago).
  */
 function valley(): TerrainOptions {
@@ -127,12 +127,12 @@ function valley(): TerrainOptions {
                 v_h1: value(160),
                 v_hills: nodes.math.smoothstep,
                 v_rough: nodes.math.mul,
-                // O degrau de rocha (14 m em 5 m), atravessado em viés.
+                // O degrau de rocha (14 m em 1,6 m), atravessado em viés.
                 v_skew: value(0.2),
                 v_lean: nodes.math.mul,
                 v_u: nodes.math.add,
-                v_from: value(-2.5),
-                v_to: value(2.5),
+                v_from: value(-0.8),
+                v_to: value(0.8),
                 v_step: nodes.math.smoothstep,
                 v_drop: value(-14),
                 v_scarp: nodes.math.mul,
@@ -222,6 +222,45 @@ function valley(): TerrainOptions {
 }
 
 /**
+ * A resistência da rocha do vale à água: 40 m de escavação no máximo, e só meio metro na faixa do degrau (a rocha
+ * dura: a queda fica) e em volta da bacia do lago (a soleira não é rebaixada). Lê os nós da regra do relevo (`valley`).
+ */
+function valleyRock(): TerrainHeightRule {
+    return {
+        nodes: {
+            r_across: nodes.math.abs,
+            r_s0: value(4),
+            r_s1: value(10),
+            r_step: nodes.math.smoothstep,
+            r_l0: value(90),
+            r_l1: value(120),
+            r_lake: nodes.math.smoothstep,
+            r_soft: nodes.math.min,
+            r_span: value(40),
+            r_cut: nodes.math.mul,
+            r_least: value(0.5),
+            r_out: nodes.math.add,
+        } as never,
+        links: [
+            ['v_u.value', 'r_across.x'],
+            ['r_s0.value', 'r_step.edge0'],
+            ['r_s1.value', 'r_step.edge1'],
+            ['r_across.value', 'r_step.x'],
+            ['r_l0.value', 'r_lake.edge0'],
+            ['r_l1.value', 'r_lake.edge1'],
+            ['v_r.value', 'r_lake.x'],
+            ['r_step.value', 'r_soft.a'],
+            ['r_lake.value', 'r_soft.b'],
+            ['r_soft.value', 'r_cut.a'],
+            ['r_span.value', 'r_cut.b'],
+            ['r_cut.value', 'r_out.a'],
+            ['r_least.value', 'r_out.b'],
+        ],
+        output: 'r_out.value',
+    };
+}
+
+/**
  * O vale com o rio: o relevo procedural, a rede de água sobre ele (uma nascente de 6 m³/s no alto; o rio desce o vale,
  * cai no degrau e enche o lago da bacia), a água doce da rede e, no trecho pedido (`center`, o lado em metros), as águas
  * rasas — o rio de verdade, com a correnteza, a queda e a espuma. Devolve o trecho.
@@ -232,8 +271,9 @@ function valleyRiver(app: Application, center: readonly [number, number], cells:
         resolution: 512,
         extent: 1600,
         seaLevel: -500,
-        rain: 1,
-        erosion: false,
+        // A chuva escava os sulcos das encostas e o leito do rio; a rocha dura do paredão e da soleira do lago resiste.
+        rain: 20,
+        resistance: valleyRock(),
         springs: [{ at: [-600, -13], flow: 6 }],
     });
     app.world.insert(network);
