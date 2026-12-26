@@ -432,7 +432,17 @@ export const WATER_SHOTS: Record<string, Shot> = {
         warmup: 420,
         build(app) {
             daylight(app, [-0.4, -0.7, -0.3]);
-            valleyRiver(app, [-340, 20], 192, 0.5);
+            app.world.insert(new GravityField({ acceleration: [0, -9.81, 0, 0] }));
+            const reach = valleyRiver(app, [-340, 20], 192, 0.5);
+            // Perto da vista o rio é fluido de partículas: a caixa de 8 m acompanha a câmera ao longo dele.
+            const wet = particleWater(reach.water, {
+                follow: 14,
+                radius: 4,
+                capacity: 110000,
+                depth: 1.2,
+                look: freshWater(),
+            });
+            for (const e of wet.entities) app.world.insert(e);
             // A câmera anda rio abaixo pela margem, a 2 m do chão.
             const move = stageCamera(app, 0.9, [-362, 4.2, 8], [-340, 1.8, 19], 4000);
             return (i) => {

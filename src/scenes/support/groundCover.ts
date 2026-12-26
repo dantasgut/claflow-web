@@ -27,7 +27,7 @@ export interface GroundCoverOptions {
     readonly center: readonly [number, number];
     /** O lado do trecho coberto (m). Padrão 40. */
     readonly side?: number;
-    /** A distância entre as lâminas de capim (m). Padrão 0,14. */
+    /** A distância entre as lâminas de capim (m). Padrão 0,1. */
     readonly grassSpacing?: number;
     /** A distância entre as pedras (m). Padrão 1,3. */
     readonly rockSpacing?: number;
@@ -125,9 +125,9 @@ export function groundCover(app: Application, ground: GraphGeometry, options: Gr
     const less = nodes.condition.compare.with({ op: compareOps.less });
     const origin = new Transform({ position: [options.center[0], 0, options.center[1], 1] });
 
-    // O capim: lâminas de 16 cm (um cone de três lados) no chão plano e seco, em tufos.
+    // O capim: lâminas de 24 cm (um cone de três lados) no chão plano e seco, em tufos.
     {
-        const spacing = options.grassSpacing ?? 0.14;
+        const spacing = options.grassSpacing ?? 0.1;
         const samples = Math.min(513, Math.max(17, Math.round(side / (2 * spacing)) + 1));
         const base = patch(ground, options.center, side, samples);
         const sort = sorting();
@@ -144,7 +144,7 @@ export function groundCover(app: Application, ground: GraphGeometry, options: Gr
                 tuft_k: m.value.with({ value: -0.12 }),
                 keep_a: m.mul,
                 keep: m.mul,
-                scatter: nodes.set.distributeSpaced.with({ per_triangle: 2, distance: spacing }),
+                scatter: nodes.set.distributeSpaced.with({ per_triangle: 3, distance: spacing }),
                 tall: m.add,
                 tall_0: m.value.with({ value: 1 }),
                 tall_v: m.mul,
@@ -154,8 +154,8 @@ export function groundCover(app: Application, ground: GraphGeometry, options: Gr
                 lean_k: m.value.with({ value: 0.4 }),
                 turns: m.combine3,
                 blades: instanceOnPoints(),
-                blade: nodes.set.cone.with({ radius: 0.011, height: 0.16, segments: 3 }),
-                stand: nodes.set.transform.with({ translation: [0, 0.08, 0] }),
+                blade: nodes.set.cone.with({ radius: 0.016, height: 0.24, segments: 3 }),
+                stand: nodes.set.transform.with({ translation: [0, 0.12, 0] }),
                 real: nodes.set.realizeCopies.with({ piece: 0, max_copies: copies }),
                 out: nodes.set.meshOutput,
             } as never,
@@ -218,7 +218,7 @@ export function groundCover(app: Application, ground: GraphGeometry, options: Gr
                 bed: greater,
                 bed_k: m.value.with({ value: 0.35 }),
                 rare: greater,
-                rare_k: m.value.with({ value: 0.55 }),
+                rare_k: m.value.with({ value: 0.72 }),
                 keep: m.max,
                 scatter: nodes.set.distributeSpaced.with({ per_triangle: 1, distance: spacing }),
                 big: m.add,
@@ -277,7 +277,8 @@ export function groundCover(app: Application, ground: GraphGeometry, options: Gr
             new SetGraph({ graph })
                 .add(new GraphGeometry({ vertexCapacity: copies * 280, indexCapacity: copies * 480 * 3 }))
                 .add(new StandardMaterial({ roughness: 0.9 }))
-                .add(Materials.granite())
+                // Pedra de rio fosca (o granito pronto é polido).
+                .add(Materials.granite({ roughness: 0.85 }))
                 .add(new Transform({ position: [options.center[0], 0, options.center[1], 1] })),
         );
     }

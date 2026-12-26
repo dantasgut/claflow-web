@@ -206,8 +206,8 @@ function rock(app: Application): GraphGeometry {
             strata: nodes.pattern.grain3.with({ scale: [0.5, 7, 0.5], octaves: 4, gain: 0.55, seed: 3 }),
             blotch: nodes.pattern.grain3.with({ scale: [1.3, 1.3, 1.3], octaves: 3, seed: 8 }),
             grit: nodes.pattern.grain3.with({ scale: [45, 45, 45], octaves: 2, seed: 15 }),
-            dark: nodes.math.value3.with({ value: [0.2, 0.17, 0.14] }),
-            pale: nodes.math.value3.with({ value: [0.5, 0.44, 0.36] }),
+            dark: nodes.math.value3.with({ value: [0.3, 0.26, 0.21] }),
+            pale: nodes.math.value3.with({ value: [0.62, 0.55, 0.45] }),
             band: nodes.map.range.with({ in_min: -0.35, in_max: 0.35 }),
             banded: nodes.math.mix3,
             shade: nodes.map.range.with({ in_min: -0.6, in_max: 0.6, out_min: 0.7, out_max: 1.15 }),
@@ -316,7 +316,7 @@ function rock(app: Application): GraphGeometry {
         new SetGraph({ graph: boulder })
             .add(new GraphGeometry({ vertexCapacity: 1024, indexCapacity: 6144 }))
             .add(new StandardMaterial({ roughness: 0.9 }))
-            .add(Materials.granite())
+            .add(Materials.granite({ roughness: 0.85 }))
             .add(new Transform())
             .add(stones),
     );
