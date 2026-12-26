@@ -1,15 +1,18 @@
 // A cachoeira (spec 050 do motor), montada com o que o motor já tem: a rocha é um Grafo de Geometria (a grade, o
 // deslocamento por regras e ruídos, as normais), as pedras e o capim são pontos distribuídos sobre ela e copiados como
-// instâncias, a aparência é um grafo de material (o arenito pronto com musgo onde a rocha é plana), e a água é fluido de
-// partículas: uma torneira no alto do riacho, a queda de 3 m, o poço e a saída rio abaixo, com a espuma, o borrifo e as
-// bolhas das partículas secundárias. A rocha é colisor pela própria malha do grafo.
+// instâncias, a aparência é um grafo de material (a rocha em camadas, com musgo no úmido), e a água é fluido de
+// partículas: uma torneira no alto do riacho, a queda de 3 m num nicho do paredão, o poço e a saída rio abaixo, com a
+// espuma, o borrifo e as bolhas das partículas secundárias (o branco da queda). A rocha é colisor pela própria malha do
+// grafo.
 import {
     BoxEmitterShape,
     BoxGeometry,
     compareOps,
     DiffuseParticles,
+    DiffuseMaterial,
     DirectionalLight,
     FluidBody,
+    GlobalIllumination,
     GraphGeometry,
     GraphInstances,
     graphArgument,
@@ -76,40 +79,46 @@ function rock(app: Application): GraphGeometry {
     const big = op('big', nodes.noise.fbm3.with({ scale: 0.5, seed: 5, octaves: 5 }), { p: 'at.value' });
     const mid = op('mid', nodes.noise.fbm3.with({ scale: 2.3, seed: 9, octaves: 4 }), { p: 'at.value' });
     const fine = op('fine', nodes.noise.fbm3.with({ scale: 9, seed: 13, octaves: 3 }), { p: 'at.value' });
-    const rough = op(
-        'rough',
-        m.add,
-        {
-            a: op('rough_a', m.add, {
-                a: op('big_h', m.mul, { a: big, b: value('big_k', 0.45) }),
-                b: op('mid_h', m.mul, { a: mid, b: value('mid_k', 0.12) }),
-            }),
-            b: op('fine_h', m.mul, { a: fine, b: value('fine_k', 0.025) }),
-        },
-    );
+    const bigH = op('big_h', m.mul, { a: big, b: value('big_k', 0.3) });
+    const midH = op('mid_h', m.mul, { a: mid, b: value('mid_k', 0.12) });
+    const fineH = op('fine_h', m.mul, { a: fine, b: value('fine_k', 0.025) });
     // O paredão de 3 m, com a linha dele irregular (anda 35 cm com o ruído médio).
-    const zc = op('zc', m.add, { a: z, b: op('jag', m.mul, { a: mid, b: value('jag_k', 0.35) }) });
+    const ax = op('ax', m.abs, { x });
+    // O nicho da queda: em volta de x = 0 o paredão recua 0,9 m (a água cai encaixada entre duas paredes).
+    const niche = op('niche', m.mul, {
+        a: op('in_niche', m.sub, {
+            a: value('one', 1),
+            b: op('niche_s', m.smoothstep, { edge0: value('n0', 0.4), edge1: value('n1', 0.95), x: ax }),
+        }),
+        b: value('niche_k', 0.9),
+    });
+    const zc = op('zc', m.add, {
+        a: op('zn', m.add, { a: z, b: niche }),
+        b: op('jag', m.mul, { a: mid, b: value('jag_k', 0.35) }),
+    });
     const step = op('step', m.smoothstep, { edge0: value('s0', -1.25), edge1: value('s1', -0.95), x: zc });
     const cliff = op('cliff', m.mul, {
-        a: op('upper', m.sub, { a: value('one', 1), b: step }),
+        a: op('upper', m.sub, { a: 'one.value', b: step }),
         b: value('tall', 3),
     });
-    // O leito do riacho ao longo de x = 0: 40 cm de fundo, 60 cm de largura.
-    const ax = op('ax', m.abs, { x });
-    const bank = op('bank', m.smoothstep, { edge0: value('b0', 0.3), edge1: value('b1', 0.8), x: ax });
-    const bed = op('bed', m.mul, {
-        a: op('in_bed', m.sub, { a: 'one.value', b: bank }),
-        b: value('bed_k', -0.4),
+    // O leito do riacho ao longo de x = 0: um entalhe de 50 cm de fundo e 40 cm de largura.
+    const bank = op('bank', m.smoothstep, { edge0: value('b0', 0.2), edge1: value('b1', 0.55), x: ax });
+    // Depois do poço o leito é mais raso (30 cm): a soleira que segura a água do poço.
+    const sill = op('sill', m.mix, {
+        a: value('bed_k', -0.5),
+        b: value('sill_k', -0.3),
+        t: op('sill_t', m.smoothstep, { edge0: value('l0', 1.9), edge1: value('l1', 2.7), x: z }),
     });
-    // O poço ao pé da queda: 80 cm de fundo, 2 m de raio.
-    const dz = op('dz', m.sub, { a: z, b: value('pool_z', 0.9) });
+    const bed = op('bed', m.mul, { a: op('in_bed', m.sub, { a: 'one.value', b: bank }), b: sill });
+    // O poço ao pé da queda (a água cai dentro dele): 70 cm de fundo, 2,4 m de raio.
+    const dz = op('dz', m.sub, { a: z, b: value('pool_z', 0.2) });
     const r = op('r', m.sqrt, {
         x: op('r2', m.add, { a: op('x2', m.mul, { a: x, b: x }), b: op('z2', m.mul, { a: dz, b: dz }) }),
     });
-    const bowl = op('bowl', m.smoothstep, { edge0: value('p0', 0.7), edge1: value('p1', 2.0), x: r });
+    const bowl = op('bowl', m.smoothstep, { edge0: value('p0', 1.0), edge1: value('p1', 2.4), x: r });
     const pool = op('pool', m.mul, {
         a: op('in_pool', m.sub, { a: 'one.value', b: bowl }),
-        b: value('pool_k', -0.8),
+        b: value('pool_k', -0.7),
     });
     // As encostas dos lados e a descida do leito: para a queda, em cima; rio abaixo, depois do poço.
     const walls = op('walls', m.mul, {
@@ -127,7 +136,36 @@ function rock(app: Application): GraphGeometry {
         }),
         b: value('up_k', 0.08),
     });
-    const height = [cliff, bed, pool, walls, down, up, rough].reduce((sum, term, k) =>
+    // Os degraus: as encostas e os blocos grandes em patamares de 30 cm (a rocha em camadas), 70% do desnível no degrau.
+    // Dentro do poço e na beira dele a rocha é mais lisa (um quarto dos blocos grandes): a água aparece inteira.
+    const calm = op('calm', m.mix, {
+        a: value('calm_k', 0.25),
+        b: 'one.value',
+        t: op('calm_t', m.smoothstep, { edge0: value('c0', 1.8), edge1: value('c1', 3.2), x: r }),
+    });
+    const base = [walls, down, up, op('big_calm', m.mul, { a: bigH, b: calm })].reduce((sum, term, k) =>
+        op(`base${k}`, m.add, { a: sum, b: term }),
+    );
+    const q = op('q', m.div, { a: base, b: value('tread', 0.3) });
+    const q0 = op('q0', m.floor, { x: q });
+    const riser = op('riser', m.smoothstep, {
+        edge0: value('r0', 0.72),
+        edge1: 'one.value',
+        x: op('qf', m.sub, { a: q, b: q0 }),
+    });
+    const stepped = op('stepped', m.mix, {
+        a: base,
+        b: op('terrace', m.mul, { a: op('q1', m.add, { a: q0, b: riser }), b: 'tread.value' }),
+        t: value('stepped_k', 0.7),
+    });
+    // Os blocos: cada célula de 1 m de um ruído celular sobe ou desce até 12 cm (as juntas da rocha).
+    g.nodes.joints = nodes.noise.cellular3.with({ scale: 1.1, seed: 31 });
+    g.links.push(['at.value', 'joints.p']);
+    const blocks = op('blocks', m.mul, {
+        a: op('block_c', m.sub, { a: 'joints.cell', b: value('half', 0.5) }),
+        b: op('blocks_calm', m.mul, { a: calm, b: value('blocks_k', 0.24) }),
+    });
+    const height = [cliff, bed, pool, stepped, blocks, midH, fineH].reduce((sum, term, k) =>
         op(`sum${k}`, m.add, { a: sum, b: term }),
     );
     g.nodes.grid = nodes.set.grid.with({ resolution: [GRID, GRID], size: [SIDE, SIDE] });
@@ -206,12 +244,18 @@ function rock(app: Application): GraphGeometry {
             strata: nodes.pattern.grain3.with({ scale: [0.5, 7, 0.5], octaves: 4, gain: 0.55, seed: 3 }),
             blotch: nodes.pattern.grain3.with({ scale: [1.3, 1.3, 1.3], octaves: 3, seed: 8 }),
             grit: nodes.pattern.grain3.with({ scale: [45, 45, 45], octaves: 2, seed: 15 }),
-            dark: nodes.math.value3.with({ value: [0.3, 0.26, 0.21] }),
-            pale: nodes.math.value3.with({ value: [0.62, 0.55, 0.45] }),
+            dark: nodes.math.value3.with({ value: [0.2, 0.17, 0.14] }),
+            pale: nodes.math.value3.with({ value: [0.52, 0.44, 0.34] }),
             band: nodes.map.range.with({ in_min: -0.35, in_max: 0.35 }),
             banded: nodes.math.mix3,
             shade: nodes.map.range.with({ in_min: -0.6, in_max: 0.6, out_min: 0.7, out_max: 1.15 }),
             tone: nodes.math.scale3,
+            // A rocha úmida perto da água é mais escura (até 60% do tom a menos de 70 cm do eixo da queda e do riacho).
+            wet: nodes.map.range.with({ in_min: 0, in_max: 1, out_min: 0.6, out_max: 1 }),
+            // O fundo do poço, debaixo da água, é claro (a rocha lavada e a areia): a água fica verde-clara.
+            bottom: nodes.map.range.with({ in_min: 0, in_max: 1, out_min: 0.9, out_max: 0 }),
+            wash: nodes.math.add,
+            toned: nodes.math.scale3,
             layer_relief: nodes.surface.solidRelief.with({ height: 30, level: 0.5 }),
             grit_relief: nodes.surface.solidRelief.with({ height: 2.5 }),
             relief: nodes.math.add3,
@@ -219,10 +263,25 @@ function rock(app: Application): GraphGeometry {
             stone: nodes.bsdf.diffuse.with({ roughness: 0.92 }),
             rough: nodes.closure.normal,
             up: nodes.math.split3,
-            moss: nodes.bsdf.diffuse.with({ color: [0.07, 0.16, 0.03], roughness: 1 }),
+            moss: nodes.bsdf.diffuse.with({ color: [0.1, 0.21, 0.045], roughness: 1 }),
             patch: nodes.noise.fbm3.with({ scale: 1.7, seed: 61, octaves: 4 }),
+            // O musgo fica no úmido: perto do eixo da água (a queda e o riacho) cresce até na parede; longe, só no plano
+            // e onde o ruído deixa; debaixo da água do poço, não (o fundo claro).
+            at: nodes.math.split3,
+            off: nodes.math.abs,
+            far0: nodes.math.value.with({ value: 0.7 }),
+            far1: nodes.math.value.with({ value: 2.6 }),
+            far: nodes.math.smoothstep,
+            damp: nodes.map.range.with({ in_min: 0, in_max: 1, out_min: 0.55, out_max: -0.1 }),
+            flat_k: nodes.math.value.with({ value: 0.6 }),
+            flat: nodes.math.mul,
+            level0: nodes.math.add,
             level: nodes.math.add,
-            mask: nodes.map.range.with({ in_min: 0.78, in_max: 0.95 }),
+            mask0: nodes.map.range.with({ in_min: 0.72, in_max: 0.92 }),
+            above0: nodes.math.value.with({ value: -0.6 }),
+            above1: nodes.math.value.with({ value: -0.35 }),
+            above: nodes.math.smoothstep,
+            mask: nodes.math.mul,
             mix: nodes.closure.mix,
             out: nodes.output.closure,
         } as never,
@@ -255,14 +314,35 @@ function rock(app: Application): GraphGeometry {
             ['layer_relief.value', 'relief.a'],
             ['grit_relief.value', 'relief.b'],
             ['relief.value', 'bumped.relief'],
-            ['tone.value', 'stone.color'],
+            ['far.value', 'wet.x'],
+            ['tone.value', 'toned.v'],
+            ['above.value', 'bottom.x'],
+            ['wet.value', 'wash.a'],
+            ['bottom.value', 'wash.b'],
+            ['wash.value', 'toned.s'],
+            ['toned.value', 'stone.color'],
             ['stone.value', 'rough.c'],
             ['bumped.value', 'rough.normal'],
             ['s.normal', 'up.v'],
             ['s.world_position', 'patch.p'],
-            ['up.y', 'level.a'],
-            ['patch.value', 'level.b'],
-            ['level.value', 'mask.x'],
+            ['s.world_position', 'at.v'],
+            ['at.x', 'off.x'],
+            ['off.value', 'far.x'],
+            ['far0.value', 'far.edge0'],
+            ['far1.value', 'far.edge1'],
+            ['flat_k.value', 'flat.b'],
+            ['above0.value', 'above.edge0'],
+            ['above1.value', 'above.edge1'],
+            ['far.value', 'damp.x'],
+            ['up.y', 'flat.a'],
+            ['flat.value', 'level0.a'],
+            ['patch.value', 'level0.b'],
+            ['level0.value', 'level.a'],
+            ['damp.value', 'level.b'],
+            ['level.value', 'mask0.x'],
+            ['at.y', 'above.x'],
+            ['mask0.value', 'mask.a'],
+            ['above.value', 'mask.b'],
             ['rough.value', 'mix.a'],
             ['moss.value', 'mix.b'],
             ['mask.value', 'mix.t'],
@@ -290,7 +370,7 @@ function rock(app: Application): GraphGeometry {
     // A lâmina de capim (14 cm) e a pedra (12 cm de raio, de arenito).
     app.world.insert(
         new BoxGeometry({ size: [0.012, 0.14, 0.003] })
-            .add(new StandardMaterial({ albedo: [0.16, 0.34, 0.06, 1], roughness: 0.8 }))
+            .add(new StandardMaterial({ albedo: [0.2, 0.4, 0.08, 1], roughness: 0.8 }))
             .add(new Transform())
             .add(grass),
     );
@@ -335,39 +415,65 @@ function water(app: Application): void {
             domainMax: [5.5, 5, 5.9],
         }),
     );
-    // O poço começa a encher com um bloco de 1,6 × 1,2 × 1,6 m solto sobre o meio dele (acima da rocha mais alta dali).
+    // O poço começa cheio: colunas de água da rocha (as regras do poço e do leito em `rock`, sem os ruídos, com 20 cm de
+    // folga para eles) até 15 cm abaixo da beira, a menos de 2 m do centro e fora do paredão. A água assenta de perto:
+    // um bloco solto do alto batia no fundo e se espalhava pelo ar (o poço ficava vazio).
+    const smooth = (a: number, b: number, v: number): number => {
+        const t = Math.min(1, Math.max(0, (v - a) / (b - a)));
+        return t * t * (3 - 2 * t);
+    };
     const position: number[] = [];
-    for (let y = 0; y < 30; y++)
-        for (let k = 0; k < 40; k++)
-            for (let i = 0; i < 40; i++)
-                position.push(
-                    -0.8 + SPACING * (i + 0.5),
-                    0.1 + SPACING * (y + 0.5),
-                    0.1 + SPACING * (k + 0.5),
-                );
-    const body = new FluidBody({ solver: 'PBF', position, capacity: 170_000 }).add(waterLook());
+    const side = Math.round(4 / SPACING);
+    for (let k = 0; k < side; k++)
+        for (let i = 0; i < side; i++) {
+            const [px, pz] = [-2 + SPACING * (i + 0.5), -1.8 + SPACING * (k + 0.5)];
+            const reach = Math.hypot(px, pz - 0.2);
+            if (reach > 2 || pz < -0.7) continue;
+            const bed = (1 - smooth(0.2, 0.55, Math.abs(px))) * (-0.5 + 0.2 * smooth(1.9, 2.7, pz));
+            const ground = -0.7 * (1 - smooth(1, 2.4, reach)) + bed + 0.2;
+            for (let py = ground + SPACING * 0.5; py < -0.15; py += SPACING) position.push(px, py, pz);
+        }
+    // A água do poço: verde-clara (o vermelho e parte do azul absorvidos no fundo do poço), o fundo à vista.
+    const body = new FluidBody({ solver: 'PBF', position, capacity: 100_000 }).add(
+        waterLook({ absorption: [0.5, 0.08, 0.25] }),
+    );
     app.world.insert(body);
-    // O riacho: 0,2 m³/s entrando no leito, 2 m antes da queda (uma faixa de 60 × 24 cm a 1,4 m/s).
+    // O riacho: 0,12 m³/s entrando no entalhe, 1,6 m antes da queda (uma faixa de 36 × 24 cm a 1,4 m/s).
     app.world.insert(
         new ParticleSource({
             target: body,
-            rate: 0.2 / SPACING ** 3,
-            lifetime: 22,
-            shape: new BoxEmitterShape([0, 3.75, -3.6], [0.3, 0.12, 0.05], [0, 0, 1.4]),
+            rate: 0.12 / SPACING ** 3,
+            lifetime: 20,
+            shape: new BoxEmitterShape([0, 3.3, -3.6], [0.18, 0.12, 0.05], [0, 0, 1.4]),
         }).add(new Transform()),
     );
     // A água branca: a espuma, o borrifo e as bolhas onde a água prende ar (a queda, o impacto no poço), no tamanho
     // desta escala.
-    app.world.insert(
-        new DiffuseParticles({
-            source: body,
-            maxParticles: 262_144,
-            trappedAirRate: 200,
-            waveCrestRate: 200,
-            lifetime: 2.5,
-            appearance: { foamRadius: 0.009, sprayRadius: 0.006, bubbleRadius: 0.006 },
-        }),
-    );
+    const white = new DiffuseParticles({
+        source: body,
+        maxParticles: 262_144,
+        // Só a água que corre faz espuma (acima de 1,7 m/s: a queda e onde ela bate); a do poço, lenta, fica limpa.
+        trappedAir: [1, 6],
+        kinetic: [1.5, 8],
+        trappedAirRate: 300,
+        waveCrestRate: 300,
+        lifetime: 2,
+        sprayAging: 2,
+        // Na queda a água é rala: com o limiar padrão (6 vizinhos) quase tudo ali seria borrifo solto; com 3, o
+        // branco da queda é espuma, levada pela água (o véu), e borrifo é só a gota isolada.
+        sprayNeighbors: 3,
+        appearance: {
+            sprayColor: [0.95, 0.97, 1, 1],
+            bubbleColor: [0.95, 0.97, 1, 1],
+            foamRadius: 0.02,
+            sprayRadius: 0.008,
+            bubbleRadius: 0.012,
+        },
+    });
+    // As secundárias não projetam sombra: com a sombra delas ligada, o paredão inteiro ficava na sombra depois que a
+    // água caía (o borrifo ralo no ar fazia sombra cheia; ver o relato da cena).
+    for (const part of white.attached) if (part instanceof DiffuseMaterial) part.castsShadow = false;
+    app.world.insert(white);
 }
 
 export const WATERFALL_SHOTS: Record<string, Shot> = {
@@ -377,17 +483,32 @@ export const WATERFALL_SHOTS: Record<string, Shot> = {
         // A cena começa assentada: o poço cheio e o riacho correndo (sem o bloco de água caindo à vista).
         warmup: 600,
         build(app) {
-            const sun = new DirectionalLight({ direction: [-0.35, -0.8, -0.45, 0], intensity: 3, castShadow: true });
+            // O sol do meio da manhã (48° de elevação), de frente e um pouco da direita do paredão, em lux reais; o céu
+            // físico, a luz rebatida da cena e a exposição do ar livre ao sol.
+            const [e, a] = [(48 * Math.PI) / 180, (95 * Math.PI) / 180];
+            const sun = new DirectionalLight({
+                direction: [-Math.cos(e) * Math.cos(a), -Math.sin(e), -Math.cos(e) * Math.sin(a), 0],
+                intensity: 100000,
+                angularRadius: 0.004675,
+                castShadow: true,
+                shadow: { size: [4096, 4096] },
+            });
             app.world.insert(sun);
-            app.world.insert(new Sky({ sun }));
+            app.world.insert(new Sky({ sun, sunDisk: true }));
+            app.world.insert(new GlobalIllumination({ probeSpacing: 0.5 }));
+            app.defaults.renderer.output.data.exposure = -14;
+            app.defaults.renderer.lightPaths.transmission = 8;
             app.world.insert(new RayScene());
             rock(app);
             water(app);
-            const move = stageCamera(app, 0.8, [3.4, 2.4, 5.6], [0, 0.7, 0.4], 200);
-            return (i) => {
-                const a = 0.55 + 0.25 * Math.sin((2 * Math.PI * i) / 900);
-                move([6.6 * Math.sin(a), 2.4, 6.6 * Math.cos(a)], [0, 0.7, 0.4]);
+            // A câmera de frente para a queda, um pouco da direita: a queda inteira e o poço no quadro.
+            const target = [-0.6, 0.4, 0.2] as const;
+            const eye = (i: number): [number, number, number] => {
+                const turn = 0.3 + 0.1 * Math.sin((2 * Math.PI * i) / 900);
+                return [7 * Math.sin(turn), 4, 0.2 + 7 * Math.cos(turn)];
             };
+            const move = stageCamera(app, 0.9, eye(0), target, 200);
+            return (i) => move(eye(i), target);
         },
     },
 };
