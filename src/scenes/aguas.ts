@@ -7,6 +7,7 @@ import {
     DirectionalLight,
     freshWater,
     freshWaters,
+    GraphGeometry,
     GravityField,
     nodes,
     ocean,
@@ -30,6 +31,7 @@ import {
     type TerrainOptions,
 } from 'clayflow/web';
 import type { Shot } from './catalog';
+import { groundCover } from './support/groundCover';
 import { stageCamera, type Vec3 } from './support/stage';
 
 /** O sol e o céu físico: o sol na direção `direction` (para onde a luz vai). */
@@ -322,13 +324,15 @@ function valleyRiver(app: Application, center: readonly [number, number], cells:
         springs: [{ at: [-600, -13], flow: 6 }],
     });
     app.world.insert(network);
-    app.world.insert(
-        terrain({ ...relief, water: network })
+    const land = terrain({ ...relief, water: network })
             .add(new StandardMaterial())
             // O vale fica longe do mar: sem areia de praia; a vegetação até os 70 m, a terra alta acima.
             .add(terrainMaterial({ water: true, seaLevel: -500, treeLine: 70, snowLine: 400 }))
-            .add(new Transform()),
-    );
+            .add(new Transform());
+    app.world.insert(land);
+    // O capim e as pedras do trecho perto da vista, pelo Grafo de Geometria sobre a malha do terreno.
+    const ground = land.attached.find((r): r is GraphGeometry => r instanceof GraphGeometry);
+    if (ground !== undefined) groundCover(app, ground, { center, side: 44 });
     const reach = riverReach(network, relief, { center: [center[0], center[1]], resolution: [cells, cells], cell });
     app.world.insert(reach.water);
     app.world.insert(
@@ -427,10 +431,11 @@ export const WATER_SHOTS: Record<string, Shot> = {
         build(app) {
             daylight(app, [-0.4, -0.7, -0.3]);
             valleyRiver(app, [-340, 20], 192, 0.5);
-            const move = stageCamera(app, 0.9, [-385, 7, 2], [-340, 2, 20], 4000);
+            // A câmera anda rio abaixo pela margem, a 2 m do chão.
+            const move = stageCamera(app, 0.9, [-362, 4.2, 8], [-340, 1.8, 19], 4000);
             return (i) => {
-                const x = -385 + i * 0.03;
-                move([x, 7, 2], [x + 45, 2, 20]);
+                const x = -362 + i * 0.02;
+                move([x, 4.2, 8], [x + 22, 1.8, 19]);
             };
         },
     },
