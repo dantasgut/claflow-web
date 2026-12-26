@@ -18,6 +18,7 @@ import {
     instanceOnPoints,
     instancesOutput,
     MaterialFunction,
+    Materials,
     MeshCollider,
     NodeGraph,
     nodes,
@@ -26,7 +27,6 @@ import {
     RayScene,
     SetGraph,
     Sky,
-    SphereGeometry,
     StandardMaterial,
     Transform,
     type Application,
@@ -158,7 +158,7 @@ function rock(app: Application): GraphGeometry {
     const turn = op('turn_n', nodes.noise.value3.with({ scale: 29, seed: 47 }), { p: 'at.value' });
     const stone = op('stone', nodes.condition.compare.with({ op: compareOps.greater }), {
         a: lot,
-        b: value('stone_k', 0.82),
+        b: value('stone_k', 0.93),
     });
     // As pedras ficam também no leito e no poço; o capim, só no seco.
     const keep = op('keep', m.mul, {
@@ -168,8 +168,8 @@ function rock(app: Application): GraphGeometry {
     const scale = op('scale', m.mix, {
         a: op('blade', m.add, { a: value('blade0', 1), b: op('blade_v', m.mul, { a: size, b: value('blade_k', 0.5) }) }),
         b: op('boulder', m.add, {
-            a: value('boulder0', 1.2),
-            b: op('boulder_v', m.mul, { a: size, b: value('boulder_k', 0.9) }),
+            a: value('boulder0', 1.6),
+            b: op('boulder_v', m.mul, { a: size, b: value('boulder_k', 1.3) }),
         }),
         t: stone,
     });
@@ -177,7 +177,8 @@ function rock(app: Application): GraphGeometry {
     g.nodes.turns = m.combine3;
     g.links.push(
         [scale, 'sizes.x'],
-        [scale, 'sizes.y'],
+        // A pedra assenta achatada (a lâmina de capim não muda: o fator vale 1 para ela).
+        [op('squat', m.mul, { a: scale, b: op('squat_k', m.mix, { a: 'one.value', b: value('flat_y', 0.6), t: stone }) }), 'sizes.y'],
         [scale, 'sizes.z'],
         [op('lean', m.mul, { a: size, b: value('lean_k', 0.35) }), 'turns.x'],
         [op('spin', m.mul, { a: turn, b: value('spin_k', Math.PI) }), 'turns.y'],
@@ -245,9 +246,29 @@ function rock(app: Application): GraphGeometry {
             .add(new Transform())
             .add(grass),
     );
+    // A pedra: uma esfera de 12 cm deformada por ruído (o grafo dela), de granito.
+    const boulder = new NodeGraph({
+        nodes: {
+            ball: nodes.set.sphere.with({ radius: 0.12, segments: 24, rings: 16 }),
+            at: graphArgument('position'),
+            lumps: nodes.noise.fbm3.with({ scale: 7, seed: 77, octaves: 4 }),
+            dent: nodes.set.displace.with({ scale: 0.05 }),
+            normals: nodes.set.recomputeNormals,
+            out: nodes.set.meshOutput,
+        } as never,
+        links: [
+            ['at.value', 'lumps.p'],
+            ['ball.mesh', 'dent.mesh'],
+            ['lumps.value', 'dent.height'],
+            ['dent.mesh', 'normals.mesh'],
+            ['normals.mesh', 'out.mesh'],
+        ],
+    });
     app.world.insert(
-        new SphereGeometry({ radius: 0.12 })
-            .add(new StandardMaterial({ albedo: [0.42, 0.38, 0.33, 1], roughness: 0.85 }))
+        new SetGraph({ graph: boulder })
+            .add(new GraphGeometry({ vertexCapacity: 1024, indexCapacity: 6144 }))
+            .add(new StandardMaterial({ roughness: 0.9 }))
+            .add(Materials.granite())
             .add(new Transform())
             .add(stones),
     );
@@ -293,10 +314,10 @@ function water(app: Application): void {
         new DiffuseParticles({
             source: body,
             maxParticles: 262_144,
-            trappedAirRate: 60,
-            waveCrestRate: 60,
+            trappedAirRate: 200,
+            waveCrestRate: 200,
             lifetime: 2.5,
-            appearance: { foamRadius: 0.02, sprayRadius: 0.012, bubbleRadius: 0.012 },
+            appearance: { foamRadius: 0.009, sprayRadius: 0.006, bubbleRadius: 0.006 },
         }),
     );
 }
