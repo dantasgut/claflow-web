@@ -10,6 +10,7 @@ import {
     GlobalIllumination,
     GraphGeometry,
     GravityField,
+    MaterialFunction,
     nodes,
     ocean,
     particleWater,
@@ -17,6 +18,7 @@ import {
     RigidBody,
     seaWater,
     riverReach,
+    surfZone,
     Sky,
     SphereGeometry,
     StandardMaterial,
@@ -34,6 +36,7 @@ import {
 } from 'clayflow/web';
 import type { Shot } from './catalog';
 import { groundCover } from './support/groundCover';
+import { beachSand } from './support/naturalMaterials';
 import { stageCamera, type Vec3 } from './support/stage';
 
 /** O sol e o céu físico: o sol na direção `direction` (para onde a luz vai). */
@@ -54,25 +57,138 @@ function openSea(app: Application, level = 0): void {
     );
 }
 
-/** A costa: o relevo de 16 km com a rede de água (os vales, os rios, os lagos), a água doce e o mar no nível 0. */
-function coast(app: Application): void {
-    const options = { seed: 7 };
-    const network = waterNetwork(terrainRelief(options), { seaLevel: 0, rain: 1.5 });
-    app.world.insert(network);
-    app.world.insert(
-        terrain({ ...options, water: network })
-            .add(new StandardMaterial())
-            .add(terrainMaterial({ water: true }))
-            .add(new Transform()),
-    );
-    app.world.insert(
-        freshWaters(network).add(new StandardMaterial()).add(freshWater()).add(new Transform()),
-    );
-    openSea(app);
-}
-
 /** Um número fixo como nó. */
 const value = (v: number): unknown => nodes.math.value.with({ value: v });
+
+/**
+ * O relevo da costa, por regras: o mar a oeste (x < 0) e a terra a leste. A praia sobe 1 m a cada 20 (do fundo de 40 m,
+ * a 800 m da linha da água, até a areia), com a linha da água ondulando uns 8 m para lá e para cá ao longo dela; da
+ * berma para dentro, as dunas e os morros de ruído em camadas. Um ruído fino de 5 cm faz as lombas da areia.
+ */
+function beach(): TerrainOptions {
+    const hills = terrainRelief({
+        seed: 7,
+        layers: [
+            { amplitude: 34, wavelength: 700, octaves: 5 },
+            { amplitude: 3, wavelength: 60, octaves: 4 },
+        ],
+    });
+    const fine = terrainRelief({ seed: 23, layers: [{ amplitude: 0.05, wavelength: 6, octaves: 2 }] });
+    const detail: TerrainHeightRule = {
+        nodes: Object.fromEntries(
+            Object.entries(fine.nodes).map(([id, node]) => [id === 'at' || id === 'size' ? id : `f_${id}`, node]),
+        ) as TerrainHeightRule['nodes'],
+        links: fine.links.map(([from, to]) => {
+            const fix = (port: string): string =>
+                port.startsWith('at.') || port.startsWith('size.') ? port : `f_${port}`;
+            return [fix(from), fix(to)] as [string, string];
+        }),
+        output: `f_${fine.output}`,
+    };
+    return {
+        cells: 128,
+        extent: 16_000,
+        nearResolution: 0.25,
+        height: {
+            nodes: {
+                ...hills.nodes,
+                ...detail.nodes,
+                b_xyz: nodes.math.split3,
+                // A linha da água ondula ao longo da praia.
+                b_wave: value(1 / 60),
+                b_phase: nodes.math.mul,
+                b_sin: nodes.math.sin,
+                b_swing: value(8),
+                b_bend: nodes.math.mul,
+                b_x: nodes.math.add,
+                // A praia: 1:20, até o fundo de 40 m.
+                b_slope: value(1 / 20),
+                b_ramp: nodes.math.mul,
+                b_floor: value(-40),
+                b_shore: nodes.math.max,
+                // A terra: das dunas (a 24 m da linha da água) aos morros.
+                b_l0: value(24),
+                b_l1: value(180),
+                b_land: nodes.math.smoothstep,
+                b_base: value(20),
+                b_high: nodes.math.add,
+                b_rise: nodes.math.mul,
+                b_a: nodes.math.add,
+                b_out: nodes.math.add,
+            } as never,
+            links: [
+                ...hills.links,
+                ...detail.links,
+                ['at.value', 'b_xyz.v'],
+                ['b_xyz.z', 'b_phase.a'],
+                ['b_wave.value', 'b_phase.b'],
+                ['b_phase.value', 'b_sin.x'],
+                ['b_sin.value', 'b_bend.a'],
+                ['b_swing.value', 'b_bend.b'],
+                ['b_xyz.x', 'b_x.a'],
+                ['b_bend.value', 'b_x.b'],
+                ['b_x.value', 'b_ramp.a'],
+                ['b_slope.value', 'b_ramp.b'],
+                ['b_ramp.value', 'b_shore.a'],
+                ['b_floor.value', 'b_shore.b'],
+                ['b_l0.value', 'b_land.edge0'],
+                ['b_l1.value', 'b_land.edge1'],
+                ['b_x.value', 'b_land.x'],
+                ['b_base.value', 'b_high.a'],
+                [hills.output, 'b_high.b'],
+                ['b_land.value', 'b_rise.a'],
+                ['b_high.value', 'b_rise.b'],
+                ['b_shore.value', 'b_a.a'],
+                ['b_rise.value', 'b_a.b'],
+                ['b_a.value', 'b_out.a'],
+                [detail.output, 'b_out.b'],
+            ],
+            output: 'b_out.value',
+        },
+    };
+}
+
+/**
+ * A costa: a praia do relevo `beach`, o mar por espectro ao largo e, ao longo de 192 m de praia, a zona de arrebentação
+ * em águas rasas (do fundo de 4 m até a areia seca): as ondas do mar entram pela borda dela, empinam, quebram e
+ * correm pela areia; a espuma nasce na frente que quebra e na da lâmina.
+ */
+function coast(app: Application): void {
+    const relief = beach();
+    app.world.insert(
+        // Sem corpos na cena: o relevo não precisa de colisão.
+        terrain({ ...relief, collider: false })
+            .add(new StandardMaterial())
+            .add(new MaterialFunction({ graph: beachSand() }))
+            .add(new Transform()),
+    );
+    // Do fundo de 4 m (três alturas de onda: a onda entra inteira e quebra mais adiante, cada uma no seu ponto) até
+    // a areia a 1,3 m do nível do mar, em células de 30 cm.
+    const surf = surfZone(relief, { center: [-27.2, 20], resolution: [352, 640], cell: 0.3, seaFootprint: 3 });
+    app.world.insert(surf.water);
+    app.world.insert(
+        surf.surface
+            .add(new StandardMaterial())
+            .add(seaWater({ surf: true }))
+            .add(new Transform({ position: [...surf.water.center, 1] })),
+    );
+    app.world.insert(
+        // A malha do mar começa a mais de 60 m da areia: a célula de 1 m sob a vista basta.
+        ocean({
+            wind: 7,
+            fetch: 150_000,
+            level: 0,
+            seed: 2,
+            shallows: surf.water,
+            // Fora da zona de arrebentação, a onda do mar some na linha da água em vez de atravessar a praia.
+            bed: terrainRelief(relief),
+            nearResolution: 1,
+        })
+            .add(new StandardMaterial())
+            .add(seaWater())
+            .add(new Transform()),
+    );
+}
 
 /**
  * O relevo do vale, por regras (o Grafo de Geometria): um vale em meandro (o eixo em z = 35 sen(x / 90)) que desce
@@ -476,17 +592,27 @@ export const WATER_SHOTS: Record<string, Shot> = {
             return () => move([4, 3.5, 2], [18, 0.3, 10]);
         },
     },
-    // A costa: o relevo que a água escavou, os rios e os lagos da rede, e o mar. A câmera sobrevoa devagar.
+    // A costa: a praia vista da areia, a 2 m do chão, olhando o mar em ângulo — as ondas chegam do largo, empinam,
+    // quebram e correm pela areia; ao longe, o mar por espectro com o brilho do sol.
     costa: {
         frames: 900,
-        warmup: 240,
+        // A cena começa com as ondas já chegando à praia.
+        warmup: 600,
         build(app) {
-            daylight(app, [-0.5, -0.45, -0.3]);
+            // O sol baixo (26°) ao longo da praia, um pouco para o lado do mar: ilumina de lado a frente das ondas e
+            // deixa o brilho dele no mar ao longe.
+            daylight(app, [0.3, -0.45, -0.85]);
             coast(app);
-            const move = stageCamera(app, 1.0, [0, 120, 0], [400, 20, 240], 60_000);
+            // As cáusticas só no fundo raso perto de quem olha (12 m em volta da vista, com 4 096 fótons: um a cada
+            // 37 cm, mais fino que os 64 cm dos 65 536 fótons na janela padrão de 80 m); além disso a luz atravessa a
+            // água em linha reta. Medido: o transporte dos fótons passa de 45 ms para 1 ms por quadro.
+            app.defaults.renderer.caustics.reach = 12;
+            app.defaults.renderer.caustics.photons = 4096;
+            const move = stageCamera(app, 1.0, [17, 2.85, -6], [-27, 0, 34], 60_000);
             return (i) => {
-                const x = i * 0.6;
-                move([x, 120, 0.5 * x], [x + 400, 20, 0.5 * x + 240]);
+                // A câmera anda devagar pela areia, ao longo da praia.
+                const z = -6 + i * 0.01;
+                move([17, 2.85, z], [-27, 0, z + 40]);
             };
         },
     },

@@ -594,3 +594,49 @@ export function naturalTerrain(options: NaturalTerrainOptions = {}): NodeGraph {
     g.op('normal', m.normalize, { v: 'normal_mix.value' });
     return close(g, mix3(g, 'cover', toned, green.color, 'moss_mask.value'), 'normal.value', 0.93);
 }
+
+/**
+ * A areia da praia e a terra atrás dela: a areia clara com manchas de tom em duas escalas e o grão em relevo; debaixo
+ * da água e na faixa que a onda lava, as ondulações da areia (cristas ao longo da praia, a cada palmo); no seco, acima
+ * do alcance da lâmina, a areia solta e revolvida; dos 2 m de altura para cima, a vegetação rasteira das dunas em
+ * manchas. O molhado (mais escuro e liso por onde a água passou) vem do molhado da cena, não daqui.
+ */
+export function beachSand(): NodeGraph {
+    const g = sketch();
+    space(g);
+    g.op('at', m.split3, { v: 's.world_position' });
+    // O tom: manchas de 4 m e de um palmo, e o grão.
+    grain(g, 'sand_patch', 0.25, 2, 31);
+    grain(g, 'sand_mottle', 3.2, 2, 32);
+    const fine = grit(g, 1.2);
+    g.op('sand_tone_a', m.mul, {
+        a: range(g, 'sand_patch_k', 'sand_patch.value', -0.5, 0.5, 0.9, 1.08),
+        b: range(g, 'sand_mottle_k', 'sand_mottle.value', -0.5, 0.5, 0.95, 1.05),
+    });
+    g.op('sand_tone', m.mul, { a: 'sand_tone_a.value', b: fine.tone });
+    const sand = scale3(g, 'sand', color(g, 'sand_base', [0.66, 0.59, 0.45]), 'sand_tone.value');
+    // As ondulações: debaixo da água e até onde a onda lava (somem na areia seca).
+    grain(g, 'ripple', [8.5, 0.4, 0.7], 2, 33);
+    relief(g, 'ripple', 7);
+    const low = range(g, 'ripple_low', 'at.y', -0.5, 0.35, 1, 0);
+    // A areia solta do seco: lombas de um palmo.
+    grain(g, 'loose', 4.5, 3, 34);
+    relief(g, 'loose', 9);
+    const high = range(g, 'loose_high', 'at.y', 0.45, 0.9);
+    const bumps = sum(g, 'sand_relief', [
+        scale3(g, 'ripple_part', 'ripple_relief.value', low),
+        scale3(g, 'loose_part', 'loose_relief.value', high),
+        fine.relief,
+    ]);
+    // A vegetação das dunas: em manchas, dos 2 m para cima.
+    grain(g, 'dune', 0.6, 3, 35);
+    g.op('dune_level', m.add, { a: 'at.y', b: range(g, 'dune_k', 'dune.value', -0.5, 0.5, -1.2, 1.2) });
+    const grass = scale3(
+        g,
+        'dune_grass',
+        color(g, 'dune_green', [0.16, 0.22, 0.08]),
+        range(g, 'dune_tone', 'sand_mottle.value', -0.5, 0.5, 0.75, 1.25),
+    );
+    const tint = mix3(g, 'beach', sand, grass, range(g, 'dune_mask', 'dune_level.value', 2.2, 3.6));
+    return finish(g, { color: tint, relief: bumps }, 0.9);
+}
