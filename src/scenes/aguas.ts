@@ -7,6 +7,7 @@ import {
     DirectionalLight,
     freshWater,
     freshWaters,
+    GlobalIllumination,
     GraphGeometry,
     GravityField,
     nodes,
@@ -26,6 +27,7 @@ import {
     WaterBodies,
     waterNetwork,
     type Application,
+    type FreshWaterOptions,
     type RiverReach,
     type TerrainHeightRule,
     type TerrainOptions,
@@ -75,8 +77,8 @@ const value = (v: number): unknown => nodes.math.value.with({ value: v });
 /**
  * O relevo do vale, por regras (o Grafo de Geometria): um vale em meandro (o eixo em z = 35 sen(x / 90)) que desce
  * 0,6 % para +x, com o fundo plano de uns 25 m e as encostas que sobem até os morros de ruído em camadas; um paredão de
- * rocha de 14 m atravessa o vale em x ≈ 0 (onde o rio cai) e, abaixo dele, uma bacia de 7 m (onde a água se junta num
- * lago).
+ * rocha de 14 m atravessa o vale em x ≈ 0 (onde o rio cai), com um poço de 2 m ao pé da queda, e, abaixo dele, uma bacia
+ * de 7 m (onde a água se junta num lago).
  */
 function valley(): TerrainOptions {
     const base = terrainRelief({
@@ -177,6 +179,23 @@ function valley(): TerrainOptions {
                 n_part: nodes.math.mul,
                 n_lip: nodes.math.mul,
                 n_final: nodes.math.add,
+                // O poço ao pé da queda: uma bacia de 2 m escavada na rocha, de 7 m de raio, onde a água que cai se
+                // junta antes de seguir.
+                p_cx: value(5.5),
+                p_cz: value(-1.5),
+                p_dx: nodes.math.sub,
+                p_dz: nodes.math.sub,
+                p_dx2: nodes.math.mul,
+                p_dz2: nodes.math.mul,
+                p_r2: nodes.math.add,
+                p_r: nodes.math.sqrt,
+                p_r0: value(2.5),
+                p_r1: value(7),
+                p_bowl: nodes.math.smoothstep,
+                p_in: nodes.math.sub,
+                p_deep: value(-2),
+                p_pool: nodes.math.mul,
+                p_final: nodes.math.add,
             } as never,
             links: [
                 ...base.links,
@@ -258,24 +277,44 @@ function valley(): TerrainOptions {
                 ['n_high.value', 'n_lip.b'],
                 ['v_out.value', 'n_final.a'],
                 ['n_lip.value', 'n_final.b'],
+                ['v_xyz.x', 'p_dx.a'],
+                ['p_cx.value', 'p_dx.b'],
+                ['v_xyz.z', 'p_dz.a'],
+                ['p_cz.value', 'p_dz.b'],
+                ['p_dx.value', 'p_dx2.a'],
+                ['p_dx.value', 'p_dx2.b'],
+                ['p_dz.value', 'p_dz2.a'],
+                ['p_dz.value', 'p_dz2.b'],
+                ['p_dx2.value', 'p_r2.a'],
+                ['p_dz2.value', 'p_r2.b'],
+                ['p_r2.value', 'p_r.x'],
+                ['p_r0.value', 'p_bowl.edge0'],
+                ['p_r1.value', 'p_bowl.edge1'],
+                ['p_r.value', 'p_bowl.x'],
+                ['v_one.value', 'p_in.a'],
+                ['p_bowl.value', 'p_in.b'],
+                ['p_in.value', 'p_pool.a'],
+                ['p_deep.value', 'p_pool.b'],
+                ['n_final.value', 'p_final.a'],
+                ['p_pool.value', 'p_final.b'],
             ],
-            output: 'n_final.value',
+            output: 'p_final.value',
         },
     };
 }
 
 /**
- * A resistência da rocha do vale à água: 40 m de escavação no máximo, e só meio metro do entalhe ao pé do paredão (a rocha
- * dura: a queda fica) e em volta da bacia do lago (a soleira não é rebaixada). Lê os nós da regra do relevo (`valley`).
+ * A resistência da rocha do vale à água: 40 m de escavação no máximo, e só meio metro do entalhe até a saída do poço ao
+ * pé do paredão (a rocha dura: a queda e o poço ficam) e em volta da bacia do lago (a soleira não é rebaixada). Lê os nós da regra do relevo (`valley`).
  */
 function valleyRock(): TerrainHeightRule {
     return {
         nodes: {
-            r_off: value(15),
+            r_off: value(5),
             r_mid: nodes.math.add,
             r_across: nodes.math.abs,
-            r_s0: value(21),
-            r_s1: value(27),
+            r_s0: value(31),
+            r_s1: value(37),
             r_step: nodes.math.smoothstep,
             r_l0: value(90),
             r_l1: value(120),
@@ -310,9 +349,22 @@ function valleyRock(): TerrainHeightRule {
 /**
  * O vale com o rio: o relevo procedural, a rede de água sobre ele (uma nascente de 6 m³/s no alto; o rio desce o vale,
  * cai no degrau e enche o lago da bacia), a água doce da rede e, no trecho pedido (`center`, o lado em metros), as águas
- * rasas — o rio de verdade, com a correnteza, a queda e a espuma. Devolve o trecho.
+ * rasas — o rio de verdade, com a correnteza, a queda e a espuma. `look.channelWidth` e `look.channelDepth`: a largura
+ * e a profundidade do leito de um rio de 1 m³/s (m; os padrões da rede são 7 e 0,6); `look.water`: a água (a cor que a luz toma nela); `look.bed`: a cor do leito.
+ * Devolve o trecho.
  */
-function valleyRiver(app: Application, center: readonly [number, number], cells: number, cell: number): RiverReach {
+function valleyRiver(
+    app: Application,
+    center: readonly [number, number],
+    cells: number,
+    cell: number,
+    look: {
+        channelWidth?: number;
+        channelDepth?: number;
+        water?: FreshWaterOptions;
+        bed?: readonly [number, number, number];
+    } = {},
+): RiverReach {
     const relief = valley();
     const network = waterNetwork(terrainRelief(relief), {
         resolution: 512,
@@ -322,12 +374,22 @@ function valleyRiver(app: Application, center: readonly [number, number], cells:
         rain: 20,
         resistance: valleyRock(),
         springs: [{ at: [-600, -13], flow: 6 }],
+        ...(look.channelWidth === undefined ? {} : { channelWidth: look.channelWidth }),
+        ...(look.channelDepth === undefined ? {} : { channelDepth: look.channelDepth }),
     });
     app.world.insert(network);
     const land = terrain({ ...relief, water: network })
             .add(new StandardMaterial())
             // O vale fica longe do mar: sem areia de praia; a vegetação até os 70 m, a terra alta acima.
-            .add(terrainMaterial({ water: true, seaLevel: -500, treeLine: 70, snowLine: 400 }))
+            .add(
+                terrainMaterial({
+                    water: true,
+                    seaLevel: -500,
+                    treeLine: 70,
+                    snowLine: 400,
+                    ...(look.bed === undefined ? {} : { bed: look.bed }),
+                }),
+            )
             .add(new Transform());
     app.world.insert(land);
     // O capim e as pedras do trecho perto da vista, pelo Grafo de Geometria sobre a malha do terreno.
@@ -338,11 +400,14 @@ function valleyRiver(app: Application, center: readonly [number, number], cells:
     app.world.insert(
         reach.surface
             .add(new StandardMaterial())
-            .add(freshWater({ foam: true }))
+            .add(freshWater({ ...look.water, foam: true }))
             .add(new Transform({ position: [...reach.water.center, 1] })),
     );
     app.world.insert(
-        freshWaters(network, { skip: reach.box }).add(new StandardMaterial()).add(freshWater()).add(new Transform()),
+        freshWaters(network, { skip: reach.box })
+            .add(new StandardMaterial())
+            .add(freshWater(look.water))
+            .add(new Transform()),
     );
     return reach;
 }
@@ -451,29 +516,79 @@ export const WATER_SHOTS: Record<string, Shot> = {
             };
         },
     },
-    // O rio e a cachoeira: onde o vale cruza o degrau de rocha o rio cai 14 m; a borda e a base ficam brancas de
-    // espuma, que desce o rio e se desfaz.
+    // O rio e a cachoeira: onde o vale cruza o degrau de rocha o riacho passa por um entalhe e cai 14 m num poço; a
+    // água da queda é de partículas, branca de espuma e de borrifo, e o rio segue adiante.
     'rio-e-cachoeira': {
         frames: 900,
         // A cena começa com a rede de água calculada e o rio correndo.
         warmup: 420,
         build(app) {
-            daylight(app, [-0.4, -0.7, -0.3]);
+            // O sol do meio da manhã (48° de elevação), de frente para o paredão e um pouco da direita da vista, em lux
+            // reais; o céu físico, a luz rebatida da cena e a exposição do ar livre ao sol (o molde da `cachoeira`).
+            const up = (48 * Math.PI) / 180;
+            const sun = new DirectionalLight({
+                direction: [-0.944 * Math.cos(up), -Math.sin(up), 0.33 * Math.cos(up), 0],
+                intensity: 100000,
+                angularRadius: 0.004675,
+                castShadow: true,
+                shadow: { size: [4096, 4096] },
+            });
+            app.world.insert(sun);
+            app.world.insert(new Sky({ sun, sunDisk: true }));
+            app.world.insert(new GlobalIllumination({ probeSpacing: 2 }));
+            app.defaults.renderer.output.data.exposure = -14;
+            app.defaults.renderer.lightPaths.transmission = 8;
+            app.world.insert(new RayScene());
             app.world.insert(new GravityField({ acceleration: [0, -9.81, 0, 0] }));
-            const reach = valleyRiver(app, [5, -12], 192, 0.5);
+            // A água de serra, clara (a luz verde-clara depois de 1 m: o fundo do poço de 2 m fica à vista), sobre
+            // cascalho claro.
+            const clear: FreshWaterOptions = { color: [0.68, 0.87, 0.74], depth: 1 };
+            const reach = valleyRiver(app, [5, -12], 192, 0.5, {
+                // Um riacho de montanha encaixado: o leito de 4 m para os 6 m³/s (o padrão da rede daria 17 m: a queda
+                // saía uma cortina larga e rasa).
+                channelWidth: 1.6,
+                // Fundo: 1,9 m. No leito estreito com o fundo padrão (1,1 m) as águas rasas traziam uns 1,5 m³/s (medido
+                // na entrada da caixa: 1,1 m de água a 0,5 m/s) e a queda afinava em 20 s até um fio.
+                channelDepth: 1.0,
+                water: clear,
+                bed: [0.5, 0.47, 0.4],
+            });
             // Perto da vista a água da queda é de partículas: a borda pede a região, a água do rio entra nela por
             // cima, cai, bate no poço e volta às águas rasas rio abaixo.
             const wet = particleWater(reach.water, {
                 capacity: 200000,
                 perSide: 3,
-                radius: 16,
+                // A caixa de 28 m: do rio acima da borda até a saída do poço (o poço inteiro é de partículas).
+                radius: 14,
                 reach: 90,
-                depth: 1.5,
-                look: freshWater(),
+                depth: 2,
+                look: freshWater(clear),
+                // A água branca: a espuma, o borrifo e as bolhas onde a água prende ar (a queda, o impacto no poço), no
+                // tamanho desta escala (partículas de 17 cm). Só a água que corre faz espuma (acima de 1,7 m/s).
+                spray: {
+                    maxParticles: 524_288,
+                    trappedAir: [1, 6],
+                    kinetic: [1.5, 8],
+                    trappedAirRate: 300,
+                    waveCrestRate: 300,
+                    lifetime: 2,
+                    sprayAging: 2,
+                    // Na queda a água é rala: com 3 vizinhos o branco é espuma levada pela água (o véu).
+                    sprayNeighbors: 3,
+                    appearance: {
+                        sprayColor: [0.95, 0.97, 1, 1],
+                        bubbleColor: [0.95, 0.97, 1, 1],
+                        foamRadius: 0.07,
+                        sprayRadius: 0.03,
+                        bubbleRadius: 0.045,
+                    },
+                },
             });
             for (const e of wet.entities) app.world.insert(e);
-            const move = stageCamera(app, 0.9, [45, -9, 12], [2, -8, -13], 4000);
-            return () => move([45, -9, 12], [2, -8, -13]);
+            // A câmera do alto da margem, de frente para o paredão: o rio chegando pelo entalhe, a queda inteira, o poço
+            // e o rio que segue.
+            const move = stageCamera(app, 0.9, [28, 4, 15], [3, -9.5, -2], 4000);
+            return () => move([28, 4, 15], [3, -9.5, -2]);
         },
     },
     // O lago de montanha: o lago que o rio enche na bacia abaixo da queda (o trecho perto da margem por onde o rio
