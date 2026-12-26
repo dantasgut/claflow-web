@@ -31,6 +31,18 @@ export interface GroundCoverOptions {
     readonly grassSpacing?: number;
     /** A distância entre as pedras (m). Padrão 1,3. */
     readonly rockSpacing?: number;
+    /**
+     * A parte dos pontos do trecho que o capim ocupa no máximo (as regras tiram o leito, o chão inclinado e os vãos
+     * entre os tufos): dá a capacidade da malha realizada — memória de malha por cópia, no desenho e nos raios. Padrão
+     * 0,8: nos trechos das cenas do vale o capim ocupa de 65 % a 72 % (medido: 124 922, 134 138 e 138 886 lâminas de
+     * 193 600 pontos). Um trecho que passa disso perde as lâminas a mais, e o motor avisa (`graphCapacityExceeded`).
+     */
+    readonly grassFill?: number;
+    /**
+     * A parte dos pontos do trecho que as pedras ocupam no máximo. Padrão 0,125: nas cenas do vale, de 7 % a 8 %
+     * (medido: 76, 79 e 91 pedras de 1146 pontos).
+     */
+    readonly rockFill?: number;
 }
 
 /** O trecho de grade levado ao chão do terreno `ground`, com a marca do leito guardada em cada ponto (`wet`). */
@@ -131,7 +143,7 @@ export function groundCover(app: Application, ground: GraphGeometry, options: Gr
         const samples = Math.min(513, Math.max(17, Math.round(side / (2 * spacing)) + 1));
         const base = patch(ground, options.center, side, samples);
         const sort = sorting();
-        const copies = Math.ceil((side / spacing) ** 2);
+        const copies = Math.ceil((options.grassFill ?? 0.8) * (side / spacing) ** 2);
         const graph = new NodeGraph({
             nodes: {
                 ...base.nodes,
@@ -210,7 +222,7 @@ export function groundCover(app: Application, ground: GraphGeometry, options: Gr
         const samples = Math.min(257, Math.max(17, Math.round(side / spacing) + 1));
         const base = patch(ground, options.center, side, samples);
         const sort = sorting();
-        const copies = Math.ceil((side / spacing) ** 2);
+        const copies = Math.ceil((options.rockFill ?? 0.125) * (side / spacing) ** 2);
         const graph = new NodeGraph({
             nodes: {
                 ...base.nodes,
