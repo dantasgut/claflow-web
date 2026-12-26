@@ -9,7 +9,6 @@ import {
     BoxGeometry,
     compareOps,
     DiffuseParticles,
-    DiffuseMaterial,
     DirectionalLight,
     FluidBody,
     GlobalIllumination,
@@ -470,9 +469,6 @@ function water(app: Application): void {
             bubbleRadius: 0.012,
         },
     });
-    // As secundárias não projetam sombra: com a sombra delas ligada, o paredão inteiro ficava na sombra depois que a
-    // água caía (o borrifo ralo no ar fazia sombra cheia; ver o relato da cena).
-    for (const part of white.attached) if (part instanceof DiffuseMaterial) part.castsShadow = false;
     app.world.insert(white);
 }
 
