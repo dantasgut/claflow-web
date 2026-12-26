@@ -428,6 +428,8 @@ export const WATER_SHOTS: Record<string, Shot> = {
     // O rio no vale: o relevo procedural, o rio que a rede de água traçou nele, e um trecho de 96 m em águas rasas.
     rio: {
         frames: 900,
+        // A cena começa com a rede de água calculada e o rio correndo.
+        warmup: 420,
         build(app) {
             daylight(app, [-0.4, -0.7, -0.3]);
             valleyRiver(app, [-340, 20], 192, 0.5);
@@ -443,6 +445,8 @@ export const WATER_SHOTS: Record<string, Shot> = {
     // espuma, que desce o rio e se desfaz.
     'rio-e-cachoeira': {
         frames: 900,
+        // A cena começa com a rede de água calculada e o rio correndo.
+        warmup: 420,
         build(app) {
             daylight(app, [-0.4, -0.7, -0.3]);
             app.world.insert(new GravityField({ acceleration: [0, -9.81, 0, 0] }));
@@ -468,6 +472,8 @@ export const WATER_SHOTS: Record<string, Shot> = {
     // ser do lago quando acalma; aos 8 s cai outra.
     'lago-de-montanha': {
         frames: 900,
+        // A cena começa com a rede de água calculada e o rio correndo.
+        warmup: 420,
         build(app) {
             daylight(app, [-0.4, -0.7, -0.3]);
             app.world.insert(new GravityField({ acceleration: [0, -9.81, 0, 0] }));
