@@ -2,14 +2,15 @@
 // raio vertical contra a geometria do terreno, pontos distribuídos sobre ela por regras (o capim no plano e no seco, em
 // tufos; as pedras no leito e nas encostas), e as cópias de uma peça em cada ponto realizadas numa malha só — uma
 // geometria repetida milhares de vezes, com tamanho e giro por ruído, que entra no desenho, na sombra e nos raios como
-// qualquer malha. O terreno com rede de água leva no uv a marca do leito (1 no leito, de 1 a 0 pela margem).
+// qualquer malha. O terreno com rede de água leva no uv a marca do leito (1 no leito, de 1 a 0 pela margem). As formas
+// das pedras são as de `naturalRocks` e a rocha delas a de `naturalMaterials`.
 import {
     attributeInput,
     compareOps,
     GraphGeometry,
     graphArgument,
     instanceOnPoints,
-    Materials,
+    MaterialFunction,
     NodeGraph,
     nodes,
     SetGraph,
@@ -18,6 +19,8 @@ import {
     Transform,
     type Application,
 } from 'clayflow/web';
+import { riverPebble } from './naturalMaterials';
+import { blockShape, pebbleShape, type RockShape } from './naturalRocks';
 
 type Links = [string, string][];
 
@@ -215,18 +218,43 @@ export function groundCover(app: Application, ground: GraphGeometry, options: Gr
         );
     }
 
-    // As pedras: uma esfera de 22 cm deformada por ruído e achatada, de granito — no leito e na margem, e espalhadas
-    // pelo resto onde um ruído deixa.
+    // As pedras: quatro formas (dois seixos arredondados e dois blocos angulosos, de 22 cm de raio) — no leito e na
+    // margem, e espalhadas pelo resto onde um ruído deixa —, cada cópia de um tamanho, girada e tombada; as cópias de
+    // cada forma viram malha (`realizeCopies`) e as quatro malhas juntam-se numa só. O material dá a cada pedra a
+    // rocha dela (`riverPebble('mixed')`).
     {
         const spacing = options.rockSpacing ?? 1.3;
         const samples = Math.min(257, Math.max(17, Math.round(side / spacing) + 1));
         const base = patch(ground, options.center, side, samples);
         const sort = sorting();
         const copies = Math.ceil((options.rockFill ?? 0.125) * (side / spacing) ** 2);
+        const shapes: RockShape[] = [
+            pebbleShape('round', { radius: 0.22, seed: 77, aspect: [1.15, 0.65, 0.9], segments: 16, rings: 10 }),
+            pebbleShape('oval', { radius: 0.22, seed: 91, aspect: [1, 0.8, 1.25], lumps: 0.28, segments: 16, rings: 10 }),
+            blockShape('slab', { radius: 0.22, seed: 5, aspect: [1.2, 0.65, 0.95], segments: 20, rings: 12 }),
+            blockShape('wedge', { radius: 0.22, seed: 11, aspect: [1, 0.85, 1.3], planes: 8, segments: 20, rings: 12 }),
+        ];
+        // Cada forma fica com até a metade das cópias (o sorteio dá perto de um quarto a cada uma).
+        const each = Math.ceil(copies / 2);
+        const pieces: Record<string, unknown> = {};
+        const joins: Links = [];
+        let joined = '';
+        shapes.forEach((shape, k) => {
+            Object.assign(pieces, shape.nodes);
+            pieces[`real${k}`] = nodes.set.realizeCopies.with({ piece: k, max_copies: each });
+            joins.push(...shape.links, ['stones.instances', `real${k}.instances`], [shape.mesh, `real${k}.piece`]);
+            if (k === 0) joined = 'real0.mesh';
+            else {
+                pieces[`join${k}`] = nodes.set.joinGeometry;
+                joins.push([joined, `join${k}.a`], [`real${k}.mesh`, `join${k}.b`]);
+                joined = `join${k}.mesh`;
+            }
+        });
         const graph = new NodeGraph({
             nodes: {
                 ...base.nodes,
                 ...sort.nodes,
+                ...pieces,
                 bed: greater,
                 bed_k: m.value.with({ value: 0.35 }),
                 rare: greater,
@@ -241,22 +269,22 @@ export function groundCover(app: Application, ground: GraphGeometry, options: Gr
                 big_0: m.value.with({ value: 1.1 }),
                 big_v: m.mul,
                 big_k: m.value.with({ value: 0.9 }),
-                low: m.mul,
-                low_k: m.value.with({ value: 0.6 }),
                 sizes: m.combine3,
+                // A forma: um ruído do lugar escolhe uma das quatro.
+                form_n: nodes.noise.value3.with({ scale: 17, seed: 59 }),
+                form: nodes.map.range.with({ in_min: -0.6, in_max: 0.6, out_min: 0, out_max: 3.999 }),
+                // A pedra tomba até uns 25° para cada lado.
+                tilt_k: m.value.with({ value: 0.45 }),
+                tilt_x: m.mul,
+                tilt_z: m.mul,
                 turns: m.combine3,
                 stones: instanceOnPoints().with({ align: 0 }),
-                ball: nodes.set.sphere.with({ radius: 0.22, segments: 20, rings: 12 }),
-                sp: graphArgument('position'),
-                lumps: nodes.noise.fbm3.with({ scale: 4.5, seed: 77, octaves: 4 }),
-                dent: nodes.set.displace.with({ scale: 0.09 }),
-                smooth: nodes.set.recomputeNormals,
-                real: nodes.set.realizeCopies.with({ piece: 0, max_copies: copies }),
                 out: nodes.set.meshOutput,
             } as never,
             links: [
                 ...base.links,
                 ...sort.links,
+                ...joins,
                 ['damp.value', 'bed.a'],
                 ['bed_k.value', 'bed.b'],
                 ['lot.value', 'rare.a'],
@@ -273,32 +301,35 @@ export function groundCover(app: Application, ground: GraphGeometry, options: Gr
                 ['big_k.value', 'big_v.b'],
                 ['big_0.value', 'big.a'],
                 ['big_v.value', 'big.b'],
-                ['big.value', 'low.a'],
-                ['low_k.value', 'low.b'],
                 ['big.value', 'sizes.x'],
-                ['low.value', 'sizes.y'],
+                ['big.value', 'sizes.y'],
                 ['big.value', 'sizes.z'],
-                ['zero.value', 'turns.x'],
+                ['at.value', 'form_n.p'],
+                ['form_n.value', 'form.x'],
+                ['size_n.value', 'tilt_x.a'],
+                ['tilt_k.value', 'tilt_x.b'],
+                ['lot.value', 'tilt_z.a'],
+                ['tilt_k.value', 'tilt_z.b'],
+                ['tilt_x.value', 'turns.x'],
                 ['spin.value', 'turns.y'],
-                ['zero.value', 'turns.z'],
+                ['tilt_z.value', 'turns.z'],
                 ['scatter.points', 'stones.points'],
+                ['form.value', 'stones.piece'],
                 ['sizes.value', 'stones.scale'],
                 ['turns.value', 'stones.rotation'],
-                ['sp.value', 'lumps.p'],
-                ['ball.mesh', 'dent.mesh'],
-                ['lumps.value', 'dent.height'],
-                ['dent.mesh', 'smooth.mesh'],
-                ['stones.instances', 'real.instances'],
-                ['smooth.mesh', 'real.piece'],
-                ['real.mesh', 'out.mesh'],
+                [joined, 'out.mesh'],
             ],
         });
         app.world.insert(
             new SetGraph({ graph })
-                .add(new GraphGeometry({ vertexCapacity: copies * 280, indexCapacity: copies * 480 * 3 }))
+                .add(
+                    new GraphGeometry({
+                        vertexCapacity: each * shapes.reduce((n, shape) => n + shape.vertices, 0),
+                        indexCapacity: each * shapes.reduce((n, shape) => n + shape.triangles, 0) * 3,
+                    }),
+                )
                 .add(new StandardMaterial({ roughness: 0.9 }))
-                // Pedra de rio fosca (o granito pronto é polido).
-                .add(Materials.granite({ roughness: 0.85 }))
+                .add(new MaterialFunction({ graph: riverPebble('mixed') }))
                 .add(new Transform({ position: [options.center[0], 0, options.center[1], 1] })),
         );
     }
