@@ -326,6 +326,8 @@ export const WATERFALL_SHOTS: Record<string, Shot> = {
     // A cachoeira: o riacho chega pelo alto, cai 3 m no poço e segue rio abaixo; a câmera gira devagar em volta do poço.
     cachoeira: {
         frames: 900,
+        // A cena começa assentada: o poço cheio e o riacho correndo (sem o bloco de água caindo à vista).
+        warmup: 600,
         build(app) {
             const sun = new DirectionalLight({ direction: [-0.35, -0.8, -0.45, 0], intensity: 3, castShadow: true });
             app.world.insert(sun);
