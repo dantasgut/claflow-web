@@ -97,9 +97,14 @@ async function main(): Promise<void> {
         await window.__videoFrame?.(i, toBase64(pixels.data));
         if (errors.length > 0) throw new Error(errors.join(' | '));
     }
+    // A memória de GPU que o motor tem alocada no fim da gravação.
+    const gpuUsage = app.core.memoryUsage(q.has('mem') ? 24 : 0);
+    const gpuBytes = gpuUsage.totalBytes;
+    if (q.has('mem'))
+        log(`${name}: os maiores da memória de GPU: ${gpuUsage.top.map((t) => `${t.label ?? t.hash} ${(t.bytes / 2 ** 20).toFixed(0)} MB`).join(' | ')}`);
     app.dispose();
     canvas.remove();
-    log(`${name}: ${frames} quadros ${W}×${H} lidos da GPU (${BITS} bits)`);
+    log(`${name}: ${frames} quadros ${W}×${H} lidos da GPU (${BITS} bits); memória de GPU ${(gpuBytes / 2 ** 30).toFixed(2)} GB`);
     if (passMs.length > 0) {
         const keys = new Set(passMs.flatMap((x) => Object.keys(x)));
         const med = [...keys].map((k): [string, number] => {
